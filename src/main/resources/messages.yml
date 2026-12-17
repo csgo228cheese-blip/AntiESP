@@ -1,0 +1,34 @@
+# All player-facing text for AntiESP. MiniMessage formatting; placeholders are named.
+# Logs stay in English in the source (grep-friendly); this file is for chat/command output only.
+prefix: "<dark_gray>[<aqua>AntiESP</aqua>]</dark_gray> "
+
+no-permission: "<red>You don't have permission to use this command."
+usage: "<yellow>Usage: <white>/antiesp <subcommand></white> <gray>(status, stats, reload, ray, bench, debug)</gray>"
+
+status.header: "<gray>AntiESP <white>1.0.0</white> - entity visibility module</gray>"
+status.settings: "<gray>enabled=<white><enabled></white> interval=<white><interval></white>t max-distance=<white><distance></white> nametag=<white><nametag></white> f5=<white><f5></white> prediction=<white><prediction></white> targets=<white><targets></white></gray>"
+status.counts: "<gray>observers=<white><observers></white> gates=<white><gates></white> hidden=<white><hidden></white> stripped=<white><stripped></white> cached-chunks=<white><chunks></white></gray>"
+status.diagnostics: "<dark_gray><diagnostics></dark_gray>"
+
+stats.diagnostics: "<gray><diagnostics></gray>"
+stats.cache: "<gray>cache: chunks=<white><chunks></white> section-builds=<white><builds></white> ttl-rebuilds=<white><ttl></white> evictions=<white><evictions></white></gray>"
+
+reload.done: "<green>Configuration reloaded. <gray>engine=<white><engine></white></gray>"
+
+ray.usage: "<yellow>Usage: <white>/antiesp ray <x0> <y0> <z0> <x1> <y1> <z1>"
+ray.player-only: "<red>This subcommand needs a player (world context)."
+ray.invalid-number: "<red>That is not a valid number."
+ray.result: "<gray>hit=<white><hit></white> clear=<white><clear></white> time=<white><time></white> cached-chunks=<white><chunks></white></gray>"
+
+bench.player-only: "<red>This subcommand needs a player (world context)."
+bench.result: "<gray>rays=<white><rays></white> avg=<white><avg></white>ns min=<white><min></white>ns max=<white><max></white>ns hit-rate=<white><hitrate></white>% <dark_gray>(live world cache, single thread)</dark_gray>"
+bench.builds: "<gray>section-builds=<white><builds></white> ttl-rebuilds=<white><ttl></white> cached-chunks=<white><chunks></white></gray>"
+bench.build.result: "<gray>cold chunk rebuild chunk=<white><chunk></white> sections=<white><sections></white> total=<white><total_ms></white>ms avg=<white><avg_us></white>us/section warm-lookup=<white><warm_us></white>us/section</gray>"
+
+debug.player-not-found: "<red>Player not found: <white><player></white>"
+debug.usage: "<yellow>Usage from console: <white>/antiesp debug <player>"
+debug.no-session: "<red>No AntiESP session for <white><player></white>."
+debug.header: "<gray>session passthrough=<white><passthrough></white> gates=<white><gates></white> hidden=<white><hidden></white> filtered=<white><filtered></white> rays-last-tick=<white><rays></white> budget-skips=<white><budget></white></gray>"
+debug.gate: "<gray> - <white><type></white>#<id> <mode> server=<white><server></white> client=<white><client></white> @<distance>m</gray>"
+debug.total-gates: "<gray>total gates across observers: <white><gates></white></gray>"
+debug.states: "<gray>api states: <white><states></white></gray>"

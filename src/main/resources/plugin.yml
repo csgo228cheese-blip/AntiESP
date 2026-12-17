@@ -1,0 +1,21 @@
+name: AntiESP
+version: 1.0.0
+main: dev.serverdev.antiesp.AntEspPlugin
+api-version: '1.21'
+authors: [ServerDev]
+description: Packet-level, voxel ray-traced entity visibility (AntiESP module of the ServerDev vision stack)
+load: POSTWORLD
+softdepend: [PacketEvents]
+commands:
+  antiesp:
+    description: AntiESP administration
+    usage: /antiesp <status|stats|reload|ray|bench|debug>
+    aliases: [aesp]
+    permission: antiesp.admin
+permissions:
+  antiesp.bypass:
+    description: Observer always sees every entity (no AntiESP hiding)
+    default: op
+  antiesp.admin:
+    description: Access to /antiesp
+    default: op

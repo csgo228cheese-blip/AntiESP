@@ -1,0 +1,103 @@
+# --------------------------------------------------------------------------------------
+# AntiESP - packet-level, voxel ray-traced entity visibility
+#
+# AntiESP owns ENTITIES only. Terrain/underground masking is provided by AntiFreecam and ore
+# obfuscation by Orebfuscator; the three modules must not duplicate each other's work.
+#
+# config-version is maintained by the plugin. Do not edit it manually.
+# --------------------------------------------------------------------------------------
+
+config-version: 1
+
+enabled: true
+
+performance:
+  # How often visibility is re-evaluated (server ticks). 1 = every tick (25 ms latency),
+  # 2 = default, 3-4 = cheaper. Movement/prediction still runs every tick; unchanged pairs
+  # (observer and target both stationary, no block changes) are skipped entirely.
+  check-interval-ticks: 2
+  # Global ray budget per evaluation pass. The engine round-robins observers when the budget
+  # runs out, so worst-case latency stays bounded under extreme load. 12000 rays ~= 2-5 ms.
+  max-rays-per-tick: 12000
+  # Anti-flicker safety valve: maximum HIDDEN -> VISIBLE transitions per observer per second.
+  # Hide transitions are never rate-limited (security first).
+  max-reveals-per-second-per-observer: 40
+
+visibility:
+  # Hide entities farther than this from the observer's eye (vanilla entity render distance is
+  # controlled by the server tracking range; this is an additional hard limit).
+  max-distance: 64.0
+  # Entities closer than this are always visible (prevents point-blank pop-in).
+  min-distance: 0.5
+  # Consecutive blocked evaluations before a visible entity is hidden. 1 = immediate (no leak
+  # window); increase to 2 only if your players see flicker through thin geometry.
+  hide-after-blocked-checks: 1
+  # Consecutive visible evaluations before a hidden entity is shown. Keep at 1 for responsiveness;
+  # prediction already prevents one-tick pop-in.
+  show-after-visible-checks: 1
+  disabled-worlds: []
+  observer-spectator: BYPASS      # BYPASS: spectators see everything (vanilla); HIDE: apply raycast
+  blindness:
+    enabled: true
+    distance: 5.0                 # vanilla blindness fog distance
+  lava-fog:
+    enabled: true
+    distance: 2.0                 # when the observer's eye is inside lava
+
+third-person:
+  # F5 camera support: a target that is occluded from the eye but visible from the third-person
+  # camera is visible (otherwise F5 becomes unusable / leaks incorrect information).
+  enabled: true
+  distance: 4.0                   # vanilla third-person camera distance
+  collision-offset: 0.1           # camera stops this far before a wall face
+  front-view: true                # also test the F5 front ("selfie") camera
+
+prediction:
+  # Extrapolate observer and target positions by lead-ticks to pre-reveal entities that are about
+  # to become visible, and to avoid hiding an entity that is about to reappear (anti-flicker).
+  enabled: true
+  lead-ticks: 1.0
+  max-speed: 80.0
+
+targets:
+  mode: ALL                       # ALL entities (players, mobs, items, ...) or PLAYERS_ONLY
+  # When mode=ALL, these are optional whitelist/blacklist filters (Bukkit EntityType names).
+  included-types: []              # if non-empty, ONLY these types are hidden (others always visible)
+  excluded-types: []              # never hidden
+  spectators: HIDE                # HIDE: spectator-mode targets are hidden like anyone else
+  invisible-entities: NORMAL      # NORMAL: invisible entities still follow occlusion rules;
+                                  # HIDE_ALWAYS: invisible entities are hidden even in the open
+  glowing-through-walls: true     # vanilla: glowing entities are visible through walls (server-granted)
+
+nametag:
+  # Vanilla renders player (and named mob) nametags through walls unless the target is sneaking or
+  # invisible. HIDE = full anti-ESP (no nametag through walls). NAMETAG = keep the vanilla nametag
+  # but strip equipment, potion effects and unsafe metadata so cheats only learn what vanilla shows.
+  behind-walls: HIDE              # HIDE | NAMETAG
+
+leaks:
+  # Packets that can reveal a hidden entity besides its spawn/position packets.
+  entity-sounds: true             # cancel ENTITY_SOUND_EFFECT of hidden/stripped entities
+  positional-sounds-near-hidden: true  # cancel SOUND_EFFECT located at a hidden entity (footsteps, idle sounds)
+  sound-radius: 2.0
+  particles-near-hidden: true     # cancel particles inside a hidden entity's box (potion swirls, damage, ...)
+  particle-radius: 2.0
+  locator-bar-waypoints: true     # 1.21.6+ locator bar: suppress waypoints of hidden players, replay on reveal
+  sanitize-passengers: true       # remove hidden passengers from SET_PASSENGERS
+  hide-passengers-of-hidden-vehicles: true  # entities riding a hidden vehicle are hidden too
+  block-break-animation: true     # hide BLOCK_BREAK_ANIMATION sent on behalf of a hidden breaker
+  damage-event-sources: true      # cancel DAMAGE_EVENT that references a hidden attacker
+
+cache:
+  # Safety refresh for block changes that fire no Bukkit event (WorldEdit/FAWE, console/RCON
+  # commands, command blocks, custom generators). Sections actually traversed by rays are rebuilt
+  # at most once per TTL, so the cost is amortised and bounded. 40 ticks = 2 s by default.
+  # Set to 0 to rely purely on event-driven invalidation (then RCON/WorldEdit edits may stay
+  # stale until the chunk is reloaded).
+  section-ttl-ticks: 40
+
+access:
+  bypass-permission: antiesp.bypass
+
+diagnostics:
+  debug-log: false

@@ -1,0 +1,1158 @@
+package dev.serverdev.antiesp.bukkit;
+
+import com.github.retrooper.packetevents.protocol.world.waypoint.TrackedWaypoint;
+import com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerWaypoint;
+import dev.serverdev.antiesp.config.AntiEspConfig;
+import dev.serverdev.antiesp.core.EntityGate;
+import dev.serverdev.antiesp.core.GateMode;
+import dev.serverdev.antiesp.core.LineOfSightTester;
+import dev.serverdev.antiesp.core.OcclusionSource;
+import dev.serverdev.antiesp.core.VisibilityStateMachine;
+import dev.serverdev.vision.api.AntiEspApi;
+import io.github.retrooper.packetevents.util.SpigotConversionUtil;
+import org.bukkit.Bukkit;
+import org.bukkit.GameMode;
+import org.bukkit.Location;
+import org.bukkit.Material;
+import org.bukkit.World;
+import org.bukkit.block.Block;
+import org.bukkit.entity.Entity;
+import org.bukkit.entity.EntityType;
+import org.bukkit.entity.LivingEntity;
+import org.bukkit.entity.Player;
+import org.bukkit.plugin.Plugin;
+import org.bukkit.potion.PotionEffectType;
+
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.logging.Level;
+
+/**
+ * Main-thread visibility engine: decides, per (observer, target), whether the observer's client may
+ * know about the entity, and drives packet-level transitions through {@link EntityGate}s shared with
+ * the Netty packet listener.
+ */
+public final class VisibilityEngine implements AntiEspApi {
+    private static final int GRID_SHIFT = 5;          // 32x32 block cells
+    private static final int GRID_SIZE = 1 << GRID_SHIFT;
+    private static final int DIRTY_RADIUS = 24;
+
+    private final Plugin plugin;
+    private final BukkitOcclusionCache cache;
+    private volatile AntiEspConfig config;
+
+    private final ConcurrentHashMap<UUID, ObserverSession> sessions = new ConcurrentHashMap<>();
+    private final double[] cameraScratch = new double[3];
+
+    private long tick;
+    private int evalCursor;
+    private long lastHygieneTick;
+    private long lastRevalidateTick;
+
+    // dirty blocks (block changes that may open/close a line of sight)
+    private final ArrayDeque<long[]> dirtyBlocks = new ArrayDeque<>(); // {worldIndex? no: stored separately}
+    private final ArrayDeque<DirtyBlock> dirtyQueue = new ArrayDeque<>();
+
+    // diagnostics
+    private long statRays;
+    private long statEvaluations;
+    private long statTransitions;
+    private long statHide;
+    private long statShow;
+    private long statStrip;
+    private long statBudgetSkips;
+    private long statPacketsDropped; // updated by the packet listener
+    private long statEvalNanos;
+    private long statEvalPasses;
+    private long statEvalMaxNanos;
+
+    private static final class DirtyBlock {
+        final UUID worldId;
+        final int x, y, z;
+
+        DirtyBlock(UUID worldId, int x, int y, int z) {
+            this.worldId = worldId;
+            this.x = x;
+            this.y = y;
+            this.z = z;
+        }
+    }
+
+    private static final class WorldGrid {
+        final World world;
+        final dev.serverdev.antiesp.core.Long2ObjectMap<ArrayList<Entity>> cells =
+                new dev.serverdev.antiesp.core.Long2ObjectMap<>(64);
+
+        WorldGrid(World world) {
+            this.world = world;
+        }
+
+        void add(Entity e) {
+            int cx = Math.floorDiv((int) Math.floor(e.getX()), GRID_SIZE);
+            int cz = Math.floorDiv((int) Math.floor(e.getZ()), GRID_SIZE);
+            long key = (((long) cx) << 32) | (cz & 0xFFFFFFFFL);
+            ArrayList<Entity> list = cells.get(key);
+            if (list == null) {
+                list = new ArrayList<>(8);
+                cells.put(key, list);
+            }
+            list.add(e);
+        }
+    }
+
+    public VisibilityEngine(Plugin plugin, BukkitOcclusionCache cache, AntiEspConfig config) {
+        this.plugin = plugin;
+        this.cache = cache;
+        this.config = config;
+    }
+
+    public AntiEspConfig config() {
+        return config;
+    }
+
+    public BukkitOcclusionCache cache() {
+        return cache;
+    }
+
+    public long currentTick() {
+        return tick;
+    }
+
+    // ------------------------------------------------------------------ sessions
+
+    public ObserverSession getSession(UUID uuid) {
+        return sessions.get(uuid);
+    }
+
+    public void createSession(Player player) {
+        sessions.computeIfAbsent(player.getUniqueId(), k -> {
+            ObserverSession s = new ObserverSession(k, player);
+            s.passthrough = true;
+            return s;
+        });
+    }
+
+    /** PlayerJoinEvent: start filtering. */
+    public void onJoin(Player player) {
+        ObserverSession s = sessions.computeIfAbsent(player.getUniqueId(), k -> new ObserverSession(k, player));
+        s.passthrough = true; // force enablePassthrough to run and then reconcile
+        markWorld(s);
+        refreshSession(s, config);
+        if (!s.passthrough) {
+            // reconcileObserver already created gates; evaluate now
+            evaluateSessionImmediate(s);
+        }
+    }
+
+    public void removeSession(UUID uuid) {
+        ObserverSession s = sessions.remove(uuid);
+        if (s != null) {
+            // no packets to send: the connection is closing
+            s.clearGates();
+            s.passthrough = true;
+        }
+    }
+
+    public Collection<ObserverSession> sessions() {
+        return sessions.values();
+    }
+
+    private void markWorld(ObserverSession s) {
+        World w = s.player.getWorld();
+        s.world = w;
+        s.worldId = w.getUID();
+        s.worldName = w.getName();
+    }
+
+    // ------------------------------------------------------------------ tick
+
+    /** Called every server tick by the plugin scheduler (main thread). */
+    public void onTick() {
+        tick++;
+        AntiEspConfig cfg = this.config;
+        if (!cfg.enabled()) {
+            if (!sessions.isEmpty()) ensureAllPassthrough();
+            return;
+        }
+        sampleVelocities(cfg);
+        drainUnknownSpawns(cfg);
+        if (tick % cfg.checkIntervalTicks() == 0) {
+            evaluateAll(cfg);
+        }
+        if (tick - lastHygieneTick >= 200) {
+            lastHygieneTick = tick;
+            cache.setTickSource(this::currentTick);
+            cache.evictIdleChunks(tick - 600);
+        }
+    }
+
+    private void ensureAllPassthrough() {
+        for (ObserverSession s : sessions.values()) {
+            if (!s.passthrough) enablePassthrough(s);
+        }
+    }
+
+    private void sampleVelocities(AntiEspConfig cfg) {
+        double max = cfg.predictMaxSpeed();
+        for (ObserverSession s : sessions.values()) {
+            if (s.passthrough) continue;
+            Player p = s.player;
+            if (!p.isOnline()) continue;
+            double x = p.getX(), y = p.getY(), z = p.getZ();
+            if (s.lastSampleTick == tick - 1) {
+                double dx = x - s.lastSampleX, dy = y - s.lastSampleY, dz = z - s.lastSampleZ;
+                double distSq = dx * dx + dy * dy + dz * dz;
+                if (distSq < 64.0) { // ignore teleports
+                    s.velX = clampD(dx, -max, max);
+                    s.velY = clampD(dy, -max, max);
+                    s.velZ = clampD(dz, -max, max);
+                } else {
+                    s.velX = 0;
+                    s.velY = 0;
+                    s.velZ = 0;
+                }
+            } else {
+                s.velX = 0;
+                s.velY = 0;
+                s.velZ = 0;
+            }
+            s.lastSampleX = x;
+            s.lastSampleY = y;
+            s.lastSampleZ = z;
+            s.lastSampleTick = tick;
+        }
+    }
+
+    private void drainUnknownSpawns(AntiEspConfig cfg) {
+        for (ObserverSession s : sessions.values()) {
+            if (s.unknownSpawns.isEmpty()) continue;
+            Integer id;
+            while ((id = s.unknownSpawns.poll()) != null) {
+                EntityGate gate = s.gates.get(id);
+                if (gate == null) continue;
+                if (gate.entity != null) continue;
+                Entity e = SpigotConversionUtil.getEntityById(s.player.getWorld(), id);
+                if (e == null) continue;
+                bindGate(s, gate, e);
+                gate.hasLastEval = false;
+                refreshSession(s, cfg);
+                if (s.passthrough) continue;
+                int[] budget = {cfg.maxRaysPerTick()};
+                evaluateGate(s, gate, e, cfg, budget, false);
+            }
+        }
+    }
+
+    // ------------------------------------------------------------------ public event hooks (main thread)
+
+    /** Called when a player joins, respawns, changes world or changes game mode (as observer). */
+    public void onObserverContextChanged(Player player) {
+        ObserverSession s = sessions.get(player.getUniqueId());
+        if (s == null) return;
+        AntiEspConfig cfg = this.config;
+        World old = s.world;
+        World now = player.getWorld();
+        if (old != null && (!old.getUID().equals(now.getUID()))) {
+            // world changed: drop gates (server will re-send spawns for the new world)
+            s.clearGates();
+            s.passthrough = true; // re-reconcile and re-evaluate
+            s.hasEvalSnapshot = false;
+        }
+        s.dirtyAll = true;
+        s.lastSampleTick = Long.MIN_VALUE;
+        refreshSession(s, cfg);
+        if (!s.passthrough) evaluateSessionImmediate(s);
+    }
+
+    /** Called when an entity is added to a world (spawn, chunk load, join). */
+    public void onEntityAdded(Entity entity) {
+        AntiEspConfig cfg = this.config;
+        if (!cfg.enabled()) return;
+        if (!cfg.isTypeManaged(entity.getType())) return;
+        World world = entity.getWorld();
+        if (cfg.isWorldDisabled(world.getName())) return;
+        double r = maxScanRadius(cfg);
+        double rSq = r * r;
+        int[] budget = {Math.max(128, cfg.maxRaysPerTick() / 4)};
+        for (ObserverSession s : sessions.values()) {
+            if (s.passthrough) continue;
+            if (s.world == null || !s.worldId.equals(world.getUID())) continue;
+            if (s.player == entity) continue;
+            double dx = entity.getX() - s.x, dy = entity.getY() - s.eyeY, dz = entity.getZ() - s.z;
+            if (dx * dx + dy * dy + dz * dz > rSq) continue;
+            if (s.gates.containsKey(entity.getEntityId())) continue;
+            EntityGate gate = createGate(s, entity, false, false);
+            refreshSession(s, cfg);
+            if (s.passthrough) return;
+            evaluateGate(s, gate, entity, cfg, budget, false);
+        }
+    }
+
+    /** Called when an entity is removed from a world (despawn, chunk unload, death removal). */
+    public void onEntityRemoved(Entity entity) {
+        int id = entity.getEntityId();
+        UUID uuid = entity.getUniqueId();
+        for (ObserverSession s : sessions.values()) {
+            EntityGate gate = s.gates.get(id);
+            if (gate != null && uuid.equals(gate.entityUuid)) {
+                s.gates.remove(id, gate);
+                if (entity instanceof Player) s.playerGates.remove(uuid, gate);
+            }
+        }
+    }
+
+    /** Called when a target's visible traits change (glowing/invisibility/named). */
+    public void markTargetDirty(Entity entity) {
+        int id = entity.getEntityId();
+        for (ObserverSession s : sessions.values()) {
+            EntityGate gate = s.gates.get(id);
+            if (gate != null) gate.hasLastEval = false;
+        }
+    }
+
+    public void markObserverDirty(Player player) {
+        ObserverSession s = sessions.get(player.getUniqueId());
+        if (s != null) s.dirtyAll = true;
+    }
+
+    /** Called when a block changes. Invalidates cache and schedules affected gates for re-evaluation. */
+    public void onBlockChanged(World world, int x, int y, int z) {
+        cache.invalidateBlock(world, x, y, z);
+        if (dirtyQueue.size() >= 512) {
+            // too many changes: mark all observers of this world dirty
+            AntiEspConfig cfg = this.config;
+            for (ObserverSession s : sessions.values()) {
+                if (s.world != null && world.getUID().equals(s.worldId)) s.dirtyAll = true;
+            }
+            dirtyQueue.clear();
+            return;
+        }
+        dirtyQueue.add(new DirtyBlock(world.getUID(), x, y, z));
+    }
+
+    /** Bulk edit (command /fill, /clone, WorldEdit hooks). Invalidates chunks and nearby gates. */
+    public void onRegionChanged(World world, int minX, int minY, int minZ, int maxX, int maxY, int maxZ) {
+        int minCx = minX >> 4, maxCx = maxX >> 4, minCz = minZ >> 4, maxCz = maxZ >> 4;
+        long chunks = (long) (maxCx - minCx + 1) * (maxCz - minCz + 1);
+        if (chunks > 4096) {
+            cache.invalidateWorld(world);
+        } else {
+            for (int cx = minCx; cx <= maxCx; cx++) {
+                for (int cz = minCz; cz <= maxCz; cz++) {
+                    cache.invalidateChunk(world, cx, cz);
+                }
+            }
+        }
+        if (dirtyQueue.size() >= 512) dirtyQueue.clear();
+        dirtyQueue.add(new DirtyBlock(world.getUID(), (minX + maxX) >> 1, (minY + maxY) >> 1, (minZ + maxZ) >> 1));
+        AntiEspConfig cfg = this.config;
+        for (ObserverSession s : sessions.values()) {
+            if (s.passthrough || s.world == null || !s.worldId.equals(world.getUID())) continue;
+            // conservative: mark all gates whose target is within 64 blocks of the region
+            for (EntityGate g : s.gates.values()) {
+                if (!(g.entity instanceof Entity e)) continue;
+                double ex = e.getX(), ez = e.getZ();
+                if (ex >= minX - 64 && ex <= maxX + 64 && ez >= minZ - 64 && ez <= maxZ + 64) {
+                    g.hasLastEval = false;
+                }
+            }
+        }
+    }
+
+    /** Marks gates near a single changed block dirty (runs at the start of evaluateAll). */
+    private void processDirtyBlocks() {
+        while (!dirtyQueue.isEmpty()) {
+            DirtyBlock d = dirtyQueue.poll();
+            for (ObserverSession s : sessions.values()) {
+                if (s.passthrough || s.world == null || !s.worldId.equals(d.worldId)) continue;
+                if (Math.abs(s.x - d.x) > 80 || Math.abs(s.z - d.z) > 80) continue;
+                for (EntityGate g : s.gates.values()) {
+                    if (!(g.entity instanceof Entity e)) continue;
+                    if (Math.abs(e.getX() - d.x) <= DIRTY_RADIUS + 16 && Math.abs(e.getZ() - d.z) <= DIRTY_RADIUS + 16) {
+                        g.hasLastEval = false;
+                    }
+                }
+            }
+        }
+    }
+
+    // ------------------------------------------------------------------ evaluation
+
+    private double maxScanRadius(AntiEspConfig cfg) {
+        return cfg.maxDistance() + (cfg.f5Enabled() ? cfg.f5Distance() : 0.0) + 2.5;
+    }
+
+    private void refreshSession(ObserverSession s, AntiEspConfig cfg) {
+        Player p = s.player;
+        World w = p.getWorld();
+        if (s.world == null || !w.getUID().equals(s.worldId)) {
+            if (s.world != null) {
+                // world changed under us (should normally be signalled by events)
+                s.clearGates();
+                s.passthrough = true;
+                s.hasEvalSnapshot = false;
+            }
+            markWorld(s);
+        }
+        s.x = p.getX();
+        s.y = p.getY();
+        s.z = p.getZ();
+        s.eyeY = (p.getY() + p.getEyeHeight());
+        s.yaw = p.getYaw();
+        s.pitch = p.getPitch();
+
+        boolean bypass = !cfg.enabled()
+                || cfg.isWorldDisabled(s.worldName)
+                || p.hasPermission(cfg.bypassPermission())
+                || (cfg.observerSpectator() == AntiEspConfig.ObserverSpectatorPolicy.BYPASS
+                && p.getGameMode() == GameMode.SPECTATOR);
+        if (bypass) {
+            if (!s.passthrough) enablePassthrough(s);
+            return;
+        }
+        if (s.passthrough) {
+            s.passthrough = false;
+            reconcileObserver(s, cfg);
+        }
+        // per-session environment
+        s.blindness = cfg.blindnessEnabled() && p.hasPotionEffect(PotionEffectType.BLINDNESS);
+        if (cfg.lavaFogEnabled()) {
+            int bx = (int) Math.floor(s.x), by = (int) Math.floor(s.eyeY), bz = (int) Math.floor(s.z);
+            Block b = s.world.getBlockAt(bx, by, bz);
+            s.eyeInLava = b.getType() == Material.LAVA;
+        } else {
+            s.eyeInLava = false;
+        }
+    }
+
+    private void enablePassthrough(ObserverSession s) {
+        for (EntityGate gate : s.gates.values()) {
+            if (gate.mode() != GateMode.VISIBLE) {
+                int trans = gate.beginTransition(GateMode.VISIBLE);
+                if (trans == EntityGate.TRANSITION_SEND_SPAWN_BUNDLE && gate.entity instanceof Entity e && e.isValid()) {
+                    try {
+                        EntityResync.sendSpawnBundle(s.player, e, gate,
+                                visiblePassengers(s, e), null, null);
+                    } catch (Throwable t) {
+                        gate.failSpawnBundle();
+                        plugin.getLogger().log(Level.WARNING, "AntiESP: failed to resend entity on bypass", t);
+                    }
+                }
+            }
+        }
+        s.clearGates();
+        s.passthrough = true;
+        s.hasEvalSnapshot = false;
+        s.dirtyAll = true;
+    }
+
+    private void reconcileObserver(ObserverSession s, AntiEspConfig cfg) {
+        s.clearGates();
+        World w = s.world;
+        double r = maxScanRadius(cfg);
+        double rSq = r * r;
+        for (Entity e : w.getEntities()) {
+            if (e == s.player) continue;
+            if (!cfg.isTypeManaged(e.getType())) continue;
+            double dx = e.getX() - s.x, dy = e.getY() - s.eyeY, dz = e.getZ() - s.z;
+            if (dx * dx + dy * dy + dz * dz > rSq) continue;
+            // The client may already know entities that the server tracks; be conservative about
+            // claiming the server tracks them (synthetic reveal requires serverTracked == true).
+            boolean assumeServer = dx * dx + dy * dy + dz * dz <= 32.0 * 32.0;
+            createGate(s, e, true, assumeServer);
+        }
+        s.dirtyAll = true;
+        s.hasEvalSnapshot = false;
+    }
+
+    private EntityGate createGate(ObserverSession s, Entity e, boolean assumeClient, boolean assumeServer) {
+        // A gate for an entity the client already knows must start in VISIBLE so that a subsequent
+        // hidden decision triggers a real destroy packet (the state machine never emits a transition
+        // when the initial level already equals the desired level).
+        int initialMode = assumeClient ? GateMode.VISIBLE : GateMode.HIDDEN;
+        EntityGate gate = new EntityGate(e.getEntityId(), e.getUniqueId(), initialMode);
+        gate.entity = e;
+        gate.entityTypeOrdinal = e.getType().ordinal();
+        gate.hasLastEval = false;
+        if (assumeClient || assumeServer) gate.assumeExisting(assumeServer, assumeClient);
+        s.gates.put(gate.entityId, gate);
+        if (e instanceof Player) s.playerGates.put(gate.entityUuid, gate);
+        return gate;
+    }
+
+    private void removeGate(ObserverSession s, EntityGate gate) {
+        if (s.gates.remove(gate.entityId, gate)) {
+            if (gate.entity instanceof Player) s.playerGates.remove(gate.entityUuid, gate);
+        }
+    }
+
+    private void bindGate(ObserverSession s, EntityGate gate, Entity e) {
+        gate.entity = e;
+        if (e instanceof Player) s.playerGates.putIfAbsent(gate.entityUuid, gate);
+    }
+
+    private void evaluateSessionImmediate(ObserverSession s) {
+        AntiEspConfig cfg = this.config;
+        WorldGrid grid = buildGrid(s.player.getWorld());
+        int[] budget = {cfg.maxRaysPerTick()};
+        for (EntityGate g : s.gates.values()) g.hasLastEval = false;
+        s.dirtyAll = false;
+        evaluateObserver(s, grid, cfg, budget, tick);
+        publishHiddenBoxes(s);
+    }
+
+    private void evaluateAll(AntiEspConfig cfg) {
+        long startNs = System.nanoTime();
+        if (!dirtyQueue.isEmpty()) processDirtyBlocks();
+
+        Object[] arr = sessions.values().toArray();
+        if (arr.length == 0) return;
+        Map<UUID, WorldGrid> grids = new HashMap<>();
+        long now = tick;
+
+        // Block edits that bypass Bukkit events (console/RCON, command blocks, WorldEdit/FAWE)
+        // invalidate nothing. Re-evaluate every gate once per cache TTL so the underlying section
+        // rebuild picks such edits up; without a movement or event trigger a stationary pair would
+        // otherwise keep a stale occlusion decision forever.
+        long revalidate = cfg.sectionTtlTicks() > 0 ? cfg.sectionTtlTicks() : 100;
+        if (now - lastRevalidateTick >= revalidate) {
+            lastRevalidateTick = now;
+            for (Object o : arr) {
+                ObserverSession s = (ObserverSession) o;
+                if (s.passthrough) continue;
+                for (EntityGate g : s.gates.values()) g.hasLastEval = false;
+            }
+        }
+
+        // rotate start position for fairness when the ray budget is exhausted
+        int start = (int) (evalCursor++ % arr.length);
+        int[] budget = {cfg.maxRaysPerTick()};
+        for (int i = 0; i < arr.length; i++) {
+            ObserverSession s = (ObserverSession) arr[(start + i) % arr.length];
+            if (s.passthrough && !isPotentiallyManaged(s, cfg)) continue;
+            refreshSession(s, cfg);
+            if (s.passthrough) continue;
+            World world = s.world;
+            WorldGrid grid = grids.get(s.worldId);
+            if (grid == null) {
+                grid = buildGrid(world);
+                grids.put(s.worldId, grid);
+            }
+            if (s.dirtyAll) {
+                for (EntityGate g : s.gates.values()) g.hasLastEval = false;
+                s.dirtyAll = false;
+            }
+            evaluateObserver(s, grid, cfg, budget, now);
+            publishHiddenBoxes(s);
+            if (budget[0] <= 0) {
+                s.blockedByBudget++;
+            }
+        }
+        long elapsed = System.nanoTime() - startNs;
+        statEvalNanos += elapsed;
+        statEvalPasses++;
+        if (elapsed > statEvalMaxNanos) statEvalMaxNanos = elapsed;
+    }
+
+    private boolean isPotentiallyManaged(ObserverSession s, AntiEspConfig cfg) {
+        if (!cfg.enabled()) return false;
+        if (!s.player.isOnline()) return false;
+        if (cfg.isWorldDisabled(s.player.getWorld().getName())) return false;
+        if (s.player.hasPermission(cfg.bypassPermission())) return false;
+        if (cfg.observerSpectator() == AntiEspConfig.ObserverSpectatorPolicy.BYPASS
+                && s.player.getGameMode() == GameMode.SPECTATOR) return false;
+        return true;
+    }
+
+    private WorldGrid buildGrid(World world) {
+        WorldGrid grid = new WorldGrid(world);
+        for (Entity e : world.getEntities()) {
+            grid.add(e);
+        }
+        return grid;
+    }
+
+    private void evaluateObserver(ObserverSession s, WorldGrid grid, AntiEspConfig cfg, int[] budget, long now) {
+        s.raysSpent = 0;
+        double r = maxScanRadius(cfg);
+        double rSq = r * r;
+        int minCx = Math.floorDiv((int) Math.floor(s.x - r), GRID_SIZE);
+        int maxCx = Math.floorDiv((int) Math.floor(s.x + r), GRID_SIZE);
+        int minCz = Math.floorDiv((int) Math.floor(s.z - r), GRID_SIZE);
+        int maxCz = Math.floorDiv((int) Math.floor(s.z + r), GRID_SIZE);
+        boolean aborted = false;
+        for (int cx = minCx; cx <= maxCx && !aborted; cx++) {
+            for (int cz = minCz; cz <= maxCz && !aborted; cz++) {
+                long key = (((long) cx) << 32) | (cz & 0xFFFFFFFFL);
+                ArrayList<Entity> cell = grid.cells.get(key);
+                if (cell == null) continue;
+                for (int i = 0; i < cell.size(); i++) {
+                    if (budget[0] <= 0) {
+                        aborted = true;
+                        break;
+                    }
+                    Entity e = cell.get(i);
+                    if (e == s.player) continue;
+                    double dx = e.getX() - s.x, dy = e.getY() - s.eyeY, dz = e.getZ() - s.z;
+                    if (dx * dx + dy * dy + dz * dz > rSq) continue;
+                    evaluateEntity(s, e, cfg, budget, now);
+                }
+            }
+        }
+        // periodic sweep: drop gates whose entity vanished or left the scan radius
+        if ((tick + s.uuid.hashCode()) % Math.max(10, cfg.checkIntervalTicks() * 10) == 0) {
+            sweepGates(s, r + 8.0, cfg);
+        }
+    }
+
+    private void sweepGates(ObserverSession s, double radius, AntiEspConfig cfg) {
+        double rSq = radius * radius;
+        List<EntityGate> remove = null;
+        for (EntityGate g : s.gates.values()) {
+            Entity e = g.entity instanceof Entity ? (Entity) g.entity : null;
+            boolean drop = false;
+            if (e == null || !e.isValid() || e.isDead()) {
+                // dead entities may still be tracked for the death animation; only isValid()==false means removed
+                drop = e == null || !e.isValid();
+            } else if (e.getWorld() != s.world) {
+                drop = true;
+            } else if (!cfg.isTypeManaged(e.getType())) {
+                drop = true;
+            } else {
+                double dx = e.getX() - s.x, dy = e.getY() - s.eyeY, dz = e.getZ() - s.z;
+                if (dx * dx + dy * dy + dz * dz > rSq) drop = true;
+            }
+            if (drop) {
+                if (remove == null) remove = new ArrayList<>(4);
+                remove.add(g);
+            }
+        }
+        if (remove != null) {
+            for (EntityGate g : remove) {
+                if (g.mode() != GateMode.HIDDEN && g.clientTracked()) {
+                    // entity left our scan radius while the client knew it: let the server own it again
+                }
+                removeGate(s, g);
+            }
+        }
+    }
+
+    private void evaluateEntity(ObserverSession s, Entity entity, AntiEspConfig cfg, int[] budget, long now) {
+        if (!cfg.isTypeManaged(entity.getType())) {
+            EntityGate gate = s.gates.get(entity.getEntityId());
+            if (gate != null && gate.entity == entity) {
+                int trans = gate.beginTransition(GateMode.VISIBLE);
+                if (trans == EntityGate.TRANSITION_SEND_SPAWN_BUNDLE) {
+                    try {
+                        EntityResync.sendSpawnBundle(s.player, entity, gate, visiblePassengers(s, entity), null, null);
+                    } catch (Throwable t) {
+                        gate.failSpawnBundle();
+                    }
+                }
+                removeGate(s, gate);
+            }
+            return;
+        }
+        EntityGate gate = s.gates.get(entity.getEntityId());
+        if (gate != null && (gate.entity != entity || !entity.getUniqueId().equals(gate.entityUuid))) {
+            // entity id was reused for another entity: drop the stale gate
+            removeGate(s, gate);
+            gate = null;
+        }
+        if (gate == null) {
+            gate = createGate(s, entity, false, false);
+        }
+        evaluateGate(s, gate, entity, cfg, budget, true);
+    }
+
+    /**
+     * Core per-pair evaluation. When {@code allowAbortOnBudget} is true and the budget is exhausted before
+     * any ray was cast, the gate is skipped (keeps its previous state, hasLastEval stays false).
+     */
+    private void evaluateGate(ObserverSession s, EntityGate gate, Entity e, AntiEspConfig cfg, int[] budget,
+                              boolean allowAbortOnBudget) {
+        long now = tick;
+        double tx = e.getX(), ty = e.getY(), tz = e.getZ();
+        double w = e.getWidth(), h = e.getHeight();
+        double minX = tx - w * 0.5, maxX = tx + w * 0.5;
+        double minY = ty, maxY = ty + h;
+        double minZ = tz - w * 0.5, maxZ = tz + w * 0.5;
+        double ex = s.x, ey = s.eyeY, ez = s.z;
+
+        boolean changed = !gate.hasLastEval
+                || Math.abs(ex - gate.lastObsX) > 0.02 || Math.abs(ey - gate.lastObsY) > 0.02 || Math.abs(ez - gate.lastObsZ) > 0.02
+                || (cfg.f5Enabled() && (Math.abs(s.yaw - gate.lastObsYaw) > 0.25 || Math.abs(s.pitch - gate.lastObsPitch) > 0.25))
+                || Math.abs(tx - gate.lastTgtX) > 0.02 || Math.abs(ty - gate.lastTgtY) > 0.02 || Math.abs(tz - gate.lastTgtZ) > 0.02
+                || Math.abs(w - gate.lastTgtW) > 0.01 || Math.abs(h - gate.lastTgtH) > 0.01;
+        if (!changed && gate.lastEvalTick == now) {
+            return;
+        }
+        if (!changed) {
+            // nothing moved and blocks unchanged -> visibility cannot have changed
+            gate.lastEvalTick = now;
+            return;
+        }
+        if (allowAbortOnBudget && budget[0] <= 0) {
+            gate.hasLastEval = false;
+            statBudgetSkips++;
+            return;
+        }
+
+        updateGateVelocity(gate, e, now);
+        OcclusionSource source = cache.source(s.world);
+        double maxR = cfg.maxDistance() + (cfg.f5Enabled() ? cfg.f5Distance() : 0.0);
+        double qx = clampD(ex, minX, maxX), qy = clampD(ey, minY, maxY), qz = clampD(ez, minZ, maxZ);
+        double distSq = sq(ex - qx) + sq(ey - qy) + sq(ez - qz);
+        boolean tooFar = distSq > maxR * maxR;
+        boolean fog = cfg.blindnessEnabled() && s.blindness && distSq > cfg.blindnessDistance() * cfg.blindnessDistance();
+        boolean lava = cfg.lavaFogEnabled() && s.eyeInLava && distSq > cfg.lavaFogDistance() * cfg.lavaFogDistance();
+
+        boolean forceVisible = false;
+        boolean forceHidden = false;
+        boolean glowing = e.isGlowing();
+        if (glowing && cfg.glowingThroughWalls()) forceVisible = true;
+        if (e instanceof LivingEntity le && le.isLeashed()) {
+            try {
+                if (le.getLeashHolder() == s.player) forceVisible = true;
+            } catch (IllegalStateException raceWithUnleash) {
+                // the leash was removed between isLeashed() and getLeashHolder(); nothing to exempt
+            }
+        }
+        if (s.player.getVehicle() == e) forceVisible = true;
+        boolean invisible = isInvisible(e);
+        if (cfg.invisiblePolicy() == AntiEspConfig.InvisiblePolicy.HIDE_ALWAYS && invisible && !(glowing && cfg.glowingThroughWalls())) {
+            forceHidden = true;
+        }
+        if (forceHidden == false && cfg.hidePassengersOfHidden()) {
+            Entity vehicle = e.getVehicle();
+            if (vehicle != null && vehicle != s.player) {
+                EntityGate vg = s.gates.get(vehicle.getEntityId());
+                if (vg != null && vg.mode() == GateMode.HIDDEN) forceHidden = true;
+            }
+        }
+        if (!forceVisible && e instanceof Player tp && tp.getGameMode() == GameMode.SPECTATOR
+                && cfg.targetSpectator() == AntiEspConfig.TargetSpectatorPolicy.SHOW) {
+            forceVisible = true;
+        }
+
+        boolean visible;
+        boolean predictedVisible = false;
+        int raysUsed = 0;
+        if (forceHidden || tooFar || fog || lava) {
+            visible = false;
+        } else if (forceVisible || distSq < cfg.minDistance() * cfg.minDistance()) {
+            visible = true;
+        } else {
+            int nowRays = testLineOfSight(s, source, minX, minY, minZ, maxX, maxY, maxZ, cfg);
+            raysUsed += Math.abs(nowRays);
+            visible = nowRays > 0;
+            if (!visible && cfg.predictEnabled() && cfg.predictLeadTicks() > 0.0) {
+                predictedVisible = testPredicted(s, gate, source, minX, minY, minZ, maxX, maxY, maxZ, cfg, now);
+                raysUsed += 8; // estimated; bounded
+            }
+        }
+        budget[0] -= raysUsed;
+        s.raysSpent += raysUsed;
+        statRays += raysUsed;
+        statEvaluations++;
+
+        // Desired level
+        int desired;
+        if (!forceHidden && (visible || predictedVisible)) {
+            desired = VisibilityStateMachine.LEVEL_VISIBLE;
+        } else {
+            boolean nametag = cfg.nametagPolicy() == AntiEspConfig.NametagPolicy.NAMETAG
+                    && !forceHidden && !tooFar && !fog && !lava && !invisible
+                    && wouldShowNametag(e);
+            desired = nametag ? VisibilityStateMachine.LEVEL_STRIPPED : VisibilityStateMachine.LEVEL_HIDDEN;
+        }
+
+        // update change-tracking fields before any early return
+        gate.hasLastEval = true;
+        gate.lastEvalTick = now;
+        gate.lastObsX = ex;
+        gate.lastObsY = ey;
+        gate.lastObsZ = ez;
+        gate.lastObsYaw = s.yaw;
+        gate.lastObsPitch = s.pitch;
+        gate.lastTgtX = tx;
+        gate.lastTgtY = ty;
+        gate.lastTgtZ = tz;
+        gate.lastTgtW = w;
+        gate.lastTgtH = h;
+
+        int oldLevel = gate.machine.level();
+        int newLevel = gate.machine.update(desired, cfg.hideAfterChecks(), cfg.showAfterChecks());
+        if (newLevel != oldLevel && newLevel < oldLevel) {
+            if (!allowReveal(s, cfg)) {
+                gate.machine.reset(oldLevel);
+                newLevel = oldLevel;
+            }
+        }
+        if (newLevel == oldLevel) return;
+
+        int newMode = VisibilityStateMachine.toGateMode(newLevel);
+        int transition;
+        try {
+            transition = gate.beginTransition(newMode);
+        } catch (Throwable t) {
+            gate.machine.reset(oldLevel);
+            plugin.getLogger().log(Level.WARNING, "AntiESP: transition failed", t);
+            return;
+        }
+        try {
+            if (transition == EntityGate.TRANSITION_SEND_DESTROY) {
+                EntityResync.sendDestroy(s.player, gate.entityId);
+                if (cfg.hideWaypoints() && e instanceof Player && gate.waypoint() instanceof TrackedWaypoint tw) {
+                    EntityResync.sendWaypoint(s.player, WrapperPlayServerWaypoint.Operation.UNTRACK, tw);
+                }
+                statHide++;
+                statTransitions++;
+            } else if (transition == EntityGate.TRANSITION_SEND_SPAWN_BUNDLE) {
+                Entity vehicle = e.getVehicle();
+                int[] vehiclePassengers = null;
+                if (vehicle != null && vehicle != s.player) {
+                    EntityGate vg = s.gates.get(vehicle.getEntityId());
+                    if (vg == null || vg.mode() != GateMode.HIDDEN) {
+                        vehiclePassengers = visiblePassengers(s, vehicle);
+                    } else {
+                        vehicle = null;
+                    }
+                }
+                EntityResync.sendSpawnBundle(s.player, e, gate, visiblePassengers(s, e), vehicle, vehiclePassengers);
+                statShow++;
+                statTransitions++;
+            } else {
+                // same client presence: VISIBLE <-> STRIPPED
+                if (e instanceof LivingEntity living) {
+                    if (newLevel == VisibilityStateMachine.LEVEL_STRIPPED) {
+                        EntityResync.sendMetadata(s.player, e, gate.entityId, true);
+                        EntityResync.sendEquipment(s.player, living, gate.entityId, true);
+                        EntityResync.sendEffects(s.player, living, gate.entityId, true);
+                        statStrip++;
+                        statTransitions++;
+                    } else {
+                        EntityResync.sendMetadata(s.player, e, gate.entityId, false);
+                        EntityResync.sendEquipment(s.player, living, gate.entityId, false);
+                        EntityResync.sendEffects(s.player, living, gate.entityId, false);
+                        statTransitions++;
+                    }
+                }
+            }
+            gate.lastTransitionTick = now;
+            if (cfg.debugLog()) {
+                plugin.getLogger().info("[debug] obs=" + s.player.getName() + " target=" + e.getType() + "#" + gate.entityId
+                        + " level " + oldLevel + "->" + newLevel + " trans=" + transition
+                        + " server=" + gate.serverTracked() + " client=" + gate.clientTracked()
+                        + " at " + String.format(java.util.Locale.ROOT, "%.2f,%.2f,%.2f", e.getX(), e.getY(), e.getZ())
+                        + " desired=" + desired + " rays=" + raysUsed);
+            }
+        } catch (Throwable t) {
+            if (transition == EntityGate.TRANSITION_SEND_SPAWN_BUNDLE) gate.failSpawnBundle();
+            gate.machine.reset(oldLevel);
+            gate.beginTransition(VisibilityStateMachine.toGateMode(oldLevel));
+            plugin.getLogger().log(Level.WARNING, "AntiESP: failed to apply visibility transition for entity " + gate.entityId, t);
+        }
+    }
+
+    private boolean allowReveal(ObserverSession s, AntiEspConfig cfg) {
+        long now = System.nanoTime();
+        if (now - s.revealWindowStartNanos >= 1_000_000_000L) {
+            s.revealWindowStartNanos = now;
+            s.revealsInWindow = 0;
+        }
+        if (s.revealsInWindow >= cfg.revealRateLimitPerSecond()) return false;
+        s.revealsInWindow++;
+        return true;
+    }
+
+    /**
+     * Returns positive ray count if the target box is visible from the observer's eye or third-person
+     * camera, negative ray count if occluded from all relevant viewpoints.
+     */
+    private int testLineOfSight(ObserverSession s, OcclusionSource source,
+                                double minX, double minY, double minZ, double maxX, double maxY, double maxZ,
+                                AntiEspConfig cfg) {
+        int rays = 0;
+        int r = LineOfSightTester.anySampleClear(source, s.x, s.eyeY, s.z, minX, minY, minZ, maxX, maxY, maxZ);
+        rays += Math.abs(r);
+        if (r > 0) return rays;
+
+        if (cfg.f5Enabled() && cfg.f5Distance() > 0.0) {
+            double yawRad = Math.toRadians(s.yaw);
+            double pitchRad = Math.toRadians(s.pitch);
+            double cosP = Math.cos(pitchRad);
+            double lx = -Math.sin(yawRad) * cosP;
+            double ly = -Math.sin(pitchRad);
+            double lz = Math.cos(yawRad) * cosP;
+            // camera behind the observer (-look)
+            if (LineOfSightTester.clipCamera(source, s.x, s.eyeY, s.z, -lx, -ly, -lz, cfg.f5Distance(), cfg.f5CollisionOffset(), cameraScratch)) {
+                int rb = LineOfSightTester.anySampleClear(source, cameraScratch[0], cameraScratch[1], cameraScratch[2],
+                        minX, minY, minZ, maxX, maxY, maxZ);
+                rays += Math.abs(rb);
+                if (rb > 0) return rays;
+            } else {
+                rays += 2;
+            }
+            if (cfg.f5FrontView()) {
+                if (LineOfSightTester.clipCamera(source, s.x, s.eyeY, s.z, lx, ly, lz, cfg.f5Distance(), cfg.f5CollisionOffset(), cameraScratch)) {
+                    int rf = LineOfSightTester.anySampleClear(source, cameraScratch[0], cameraScratch[1], cameraScratch[2],
+                            minX, minY, minZ, maxX, maxY, maxZ);
+                    rays += Math.abs(rf);
+                    if (rf > 0) return rays;
+                } else {
+                    rays += 2;
+                }
+            }
+        }
+        return -rays;
+    }
+
+    /** Movement prediction: tests whether LOS is clear at the extrapolated positions of both sides. */
+    private boolean testPredicted(ObserverSession s, EntityGate gate, OcclusionSource source,
+                                  double minX, double minY, double minZ, double maxX, double maxY, double maxZ,
+                                  AntiEspConfig cfg, long now) {
+        double lead = cfg.predictLeadTicks();
+        double obsMoved = Math.abs(s.velX) + Math.abs(s.velY) + Math.abs(s.velZ);
+        double tvx = gate.velX;
+        double tvy = gate.velY;
+        double tvz = gate.velZ;
+        if (obsMoved < 1e-4 && Math.abs(tvx) + Math.abs(tvy) + Math.abs(tvz) < 1e-4) {
+            return false;
+        }
+        double pex = s.x + s.velX * lead;
+        double pey = s.eyeY + s.velY * lead;
+        double pez = s.z + s.velZ * lead;
+        if (LineOfSightTester.isPointOccluded(source, pex, pey, pez)) {
+            pex = s.x;
+            pey = s.eyeY;
+            pez = s.z;
+        }
+        double ox = clampD(tvx * lead, -4.0, 4.0);
+        double oy = clampD(tvy * lead, -4.0, 4.0);
+        double oz = clampD(tvz * lead, -4.0, 4.0);
+        int r = LineOfSightTester.anySampleClear(source, pex, pey, pez,
+                minX + ox, minY + oy, minZ + oz, maxX + ox, maxY + oy, maxZ + oz);
+        return r > 0;
+    }
+
+    private void updateGateVelocity(EntityGate gate, Entity e, long now) {
+        if (gate.lastEvalTick != Long.MIN_VALUE) {
+            long dt = now - gate.lastEvalTick;
+            if (dt > 0 && dt <= 4) {
+                double inv = 1.0 / dt;
+                gate.velX = clampD((e.getX() - gate.lastTgtX) * inv, -2, 2);
+                gate.velY = clampD((e.getY() - gate.lastTgtY) * inv, -2, 2);
+                gate.velZ = clampD((e.getZ() - gate.lastTgtZ) * inv, -2, 2);
+            } else {
+                gate.velX = gate.velY = gate.velZ = 0;
+            }
+        }
+    }
+
+    private int[] visiblePassengers(ObserverSession s, Entity holder) {
+        List<Entity> passengers = holder.getPassengers();
+        if (passengers.isEmpty()) return EMPTY_INTS;
+        int[] out = new int[passengers.size()];
+        int n = 0;
+        for (Entity p : passengers) {
+            if (p == s.player) {
+                out[n++] = p.getEntityId();
+                continue;
+            }
+            EntityGate g = s.gates.get(p.getEntityId());
+            if (g == null || g.mode() != GateMode.HIDDEN) {
+                out[n++] = p.getEntityId();
+            }
+        }
+        if (n == 0) return EMPTY_INTS;
+        if (n == out.length) return out;
+        int[] trimmed = new int[n];
+        System.arraycopy(out, 0, trimmed, 0, n);
+        return trimmed;
+    }
+
+    private static final int[] EMPTY_INTS = new int[0];
+
+    private void publishHiddenBoxes(ObserverSession s) {
+        List<HiddenBox> boxes = null;
+        int hidden = 0;
+        int filtered = 0;
+        for (EntityGate g : s.gates.values()) {
+            int mode = g.mode();
+            if (mode == GateMode.HIDDEN) {
+                hidden++;
+                filtered++;
+                if (g.entity instanceof Entity e && e.isValid()) {
+                    double w = e.getWidth();
+                    double h = e.getHeight();
+                    if (boxes == null) boxes = new ArrayList<>(8);
+                    boxes.add(new HiddenBox(e.getX() - w * 0.5, e.getY(), e.getZ() - w * 0.5,
+                            e.getX() + w * 0.5, e.getY() + h, e.getZ() + w * 0.5));
+                }
+            } else if (mode == GateMode.STRIPPED) {
+                filtered++;
+            }
+        }
+        s.hiddenCount = hidden;
+        s.filteredCount = filtered;
+        s.hiddenBoxes = boxes == null ? new HiddenBox[0] : boxes.toArray(new HiddenBox[0]);
+    }
+
+    private static boolean isInvisible(Entity e) {
+        return e.isInvisible() || (e instanceof LivingEntity le && le.hasPotionEffect(PotionEffectType.INVISIBILITY));
+    }
+
+    private static boolean wouldShowNametag(Entity e) {
+        if (e instanceof Player p) {
+            return !p.isSneaking() && p.getGameMode() != GameMode.SPECTATOR && !isInvisible(p);
+        }
+        if (e instanceof LivingEntity le) {
+            return le.isCustomNameVisible() && le.getCustomName() != null && !isInvisible(le);
+        }
+        return false;
+    }
+
+    private static double clampD(double v, double min, double max) {
+        return v < min ? min : Math.min(v, max);
+    }
+
+    private static double sq(double v) {
+        return v * v;
+    }
+
+    // ------------------------------------------------------------------ config / API
+
+    public void reload(AntiEspConfig newConfig) {
+        this.config = newConfig;
+        cache.setTtlTicks(newConfig.sectionTtlTicks());
+        for (ObserverSession s : sessions.values()) {
+            for (EntityGate g : s.gates.values()) {
+                g.hasLastEval = false;
+                g.machine.reset(VisibilityStateMachine.fromGateMode(g.mode()));
+            }
+            s.dirtyAll = true;
+        }
+    }
+
+    /** Removes and reveals every gate (plugin disable). */
+    public void shutdown() {
+        for (ObserverSession s : sessions.values()) {
+            if (!s.passthrough) {
+                try {
+                    enablePassthrough(s);
+                } catch (RuntimeException e) {
+                    plugin.getLogger().warning("AntiESP: could not resend entities while disabling for "
+                            + s.uuid + ": " + e.getMessage());
+                }
+            }
+        }
+        sessions.clear();
+    }
+
+    public void addPacketsDropped(long n) {
+        statPacketsDropped += n;
+    }
+
+    /** Debug hook for the packet layer (only called when diagnostics.debug-log is on). */
+    public void debugPacket(String message) {
+        if (config.debugLog()) plugin.getLogger().info("[debug] " + message);
+    }
+
+    @Override
+    public TargetState getState(Player observer, Entity target) {
+        if (observer == null || target == null) return TargetState.UNMANAGED;
+        ObserverSession s = sessions.get(observer.getUniqueId());
+        if (s == null || s.passthrough) return TargetState.UNMANAGED;
+        EntityGate g = s.gates.get(target.getEntityId());
+        if (g == null || g.entity != target) return TargetState.UNMANAGED;
+        switch (g.mode()) {
+            case GateMode.VISIBLE:
+                return TargetState.VISIBLE;
+            case GateMode.STRIPPED:
+                return TargetState.STRIPPED;
+            default:
+                return TargetState.HIDDEN;
+        }
+    }
+
+    @Override
+    public void requestRecheck(Player observer) {
+        ObserverSession s = sessions.get(observer.getUniqueId());
+        if (s != null) s.dirtyAll = true;
+    }
+
+    @Override
+    public void requestRecheck(Entity target) {
+        markTargetDirty(target);
+    }
+
+    @Override
+    public boolean isBypassed(Player observer) {
+        ObserverSession s = sessions.get(observer.getUniqueId());
+        return s == null || s.passthrough;
+    }
+
+    /** Forces an immediate evaluation pass (used by tests/commands). */
+    public void forceEvaluate() {
+        AntiEspConfig cfg = config;
+        if (!cfg.enabled()) return;
+        for (ObserverSession s : sessions.values()) {
+            if (s.passthrough) continue;
+            refreshSession(s, cfg);
+            if (!s.passthrough) evaluateSessionImmediate(s);
+        }
+    }
+
+    // ------------------------------------------------------------------ diagnostics
+
+    public String diagnostics() {
+        long evalAvg = statEvalPasses == 0 ? 0 : statEvalNanos / statEvalPasses;
+        return "sessions=" + sessions.size()
+                + " rays=" + statRays
+                + " evals=" + statEvaluations
+                + " transitions=" + statTransitions
+                + " (hide=" + statHide + " show=" + statShow + " strip=" + statStrip + ")"
+                + " packetsDropped=" + statPacketsDropped
+                + " budgetSkips=" + statBudgetSkips
+                + " evalPasses=" + statEvalPasses
+                + " avgEvalUs=" + (evalAvg / 1000)
+                + " maxEvalUs=" + (statEvalMaxNanos / 1000)
+                + " sectionBuilds=" + cache.sectionBuilds()
+                + " ttlRebuilds=" + cache.ttlRebuilds()
+                + " cachedChunks=" + cache.cachedChunks();
+    }
+
+    public Map<UUID, ObserverSession> sessionMap() {
+        return sessions;
+    }
+
+    public long statRays() {
+        return statRays;
+    }
+
+    public long statEvaluations() {
+        return statEvaluations;
+    }
+
+    public long statTransitions() {
+        return statTransitions;
+    }
+
+    public long statEvalPasses() {
+        return statEvalPasses;
+    }
+
+    public long statEvalNanos() {
+        return statEvalNanos;
+    }
+
+}
+
+
