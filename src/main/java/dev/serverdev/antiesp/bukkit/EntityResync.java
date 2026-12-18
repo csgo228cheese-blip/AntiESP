@@ -25,6 +25,7 @@ import com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerSp
 import com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerSpawnPlayer;
 import com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerWaypoint;
 import dev.serverdev.antiesp.core.EntityGate;
+import dev.serverdev.antiesp.core.GateMode;
 import io.github.retrooper.packetevents.util.SpigotConversionUtil;
 import org.bukkit.Location;
 import org.bukkit.entity.Entity;
@@ -76,10 +77,13 @@ public final class EntityResync {
         Vector3d velocity = new Vector3d(v.getX(), v.getY(), v.getZ());
         sendSpawnPacket(observer, entity, gate, loc, velocity);
 
-        sendMetadata(observer, entity, id, false);
+        // A hidden -> stripped transition (vanilla nametag policy or a player seen "naked"
+        // through a wall) must not leak the real equipment, effects or unsafe metadata.
+        boolean stripped = gate.mode() == GateMode.STRIPPED;
+        sendMetadata(observer, entity, id, stripped);
         if (entity instanceof LivingEntity living) {
-            sendEquipment(observer, living, id, false);
-            sendEffects(observer, living, id, false);
+            sendEquipment(observer, living, id, stripped);
+            sendEffects(observer, living, id, stripped);
             PacketEvents.getAPI().getPlayerManager().sendPacketSilently(observer, new WrapperPlayServerEntityHeadLook(id, loc.getYaw()));
         }
         if (Math.abs(velocity.getX()) > 1e-3 || Math.abs(velocity.getY()) > 1e-3 || Math.abs(velocity.getZ()) > 1e-3) {
@@ -104,8 +108,9 @@ public final class EntityResync {
                         new WrapperPlayServerAttachEntity(id, holder.getEntityId(), true));
             }
         }
-        // replay the last locator-bar waypoint for player targets (suppressed while hidden)
-        if (entity instanceof Player && gate.waypoint() instanceof TrackedWaypoint tw) {
+        // replay the last locator-bar waypoint for fully visible player targets only
+        // (waypoints are suppressed while hidden or stripped/naked)
+        if (gate.mode() == GateMode.VISIBLE && entity instanceof Player && gate.waypoint() instanceof TrackedWaypoint tw) {
             sendWaypoint(observer, gate.waypointOperation(), tw);
         }
     }

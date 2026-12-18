@@ -5,6 +5,12 @@ observer cannot legitimately see — behind walls, in caves, through partial blo
 or beyond the camera's line of sight — are never spawned on that client; when they
 become visible, a complete spawn bundle is reconstructed.
 
+The player pass also follows the vanilla **nameplate radius**: no information about a
+player is sent beyond it, players seen through a wall are sent without armour/effects
+("naked"), invisible players are only known inside the radius, and a glowing entity is
+exempt from every AntiESP rule for as long as the effect lasts. Normal mobs are hidden
+whenever they are below the surface band, even with a clear line of sight.
+
 AntiESP is the entity module of a server-side visibility stack:
 
 * [AntiCore](https://github.com/csgo228cheese-blip/AntiCore) — shared terrain cache, ray tracing and visibility core.
@@ -16,7 +22,7 @@ AntiESP is the entity module of a server-side visibility stack:
 
 * Paper 1.21.11 (or a compatible fork)
 * Java 21
-* [AntiCore](https://github.com/csgo228cheese-blip/AntiCore) 1.0.0
+* [AntiCore](https://github.com/csgo228cheese-blip/AntiCore) 1.1.0
 * PacketEvents 2.15.0 (installed as a server plugin)
 
 ## Build
@@ -25,7 +31,7 @@ AntiESP is the entity module of a server-side visibility stack:
 mvn clean package
 ```
 
-The shaded plugin is written to `target/antiesp-1.0.0.jar`.
+The shaded plugin is written to `target/antiesp-1.1.0.jar`.
 
 Run the unit tests with:
 
@@ -35,8 +41,8 @@ mvn test
 
 ## Install
 
-1. Put `packetevents-spigot-2.15.0.jar` and `AntiCore-1.0.2.jar` in `plugins/`.
-2. Put `antiesp-1.0.0.jar` in `plugins/`.
+1. Put `packetevents-spigot-2.15.0.jar` and `AntiCore-1.1.0.jar` in `plugins/`.
+2. Put `antiesp-1.1.0.jar` in `plugins/`.
 3. Restart the server. The default `config.yml` is created on first start.
 
 AntiESP is a Paper plugin (`paper-plugin.yml`, no Bukkit `plugin.yml`) and declares AntiCore as a
@@ -56,7 +62,24 @@ required dependency with `join-classpath: true`.
 * Multi-sample hitbox rays, third-person camera clipping and one-tick movement
   prediction.
 * Hides entity packets for mobs, players, items, projectiles and all other entity types
-  (configurable target rules).
+  (configurable target rules: `ALL`, `MOBS_ONLY`, `OFF`, legacy `PLAYERS_ONLY`).
+* **Player nameplate gate**: no spawn/metadata/equipment/effect/waypoint packet for a
+  player beyond the vanilla nameplate radius (64 blocks, 32 while the target sneaks).
+* **Naked through walls**: a player inside the radius but without line of sight is sent as
+  body only — armour, held items, potion effects and unsafe metadata are stripped
+  (`players.through-walls: NAKED`; `HIDE` and `FULL` are also available).
+* **Invisible players** are only known inside the nameplate radius; beyond it the client
+  receives no information about them at all.
+* **Glowing exemption**: any entity with the Glowing effect (potion or `/glow`) is fully
+  exempt from hiding, distance, stripping and invisibility rules inside AntiESP's scan
+  radius (`visibility.max-distance`, 64 blocks by default) until the effect ends; the
+  expiry event re-evaluates it immediately. Raise `visibility.max-distance` to 128 if you
+  want the glow outline to follow server player tracking range.
+* **Underground mobs**: normal mobs below the surface band are hidden even with clear line
+  of sight (`mobs.always-hide-below-surface`), while surface mobs stay visible.
+* Hiding is **packet-level** (destroy / synthetic spawn bundle / metadata+equipment
+  filtering), not `Player#hideEntity`: only packet control allows a naked-through-wall
+  state, armour stripping and an exact glowing exemption.
 * Leak hardening: entity sounds, positional sounds/particles near hidden entities,
   locator-bar waypoints, passengers, leashes, item pickup, damage sources and
   block-break animations.
@@ -76,12 +99,51 @@ required dependency with `join-classpath: true`.
 | `visibility.hide-after-blocked-checks` | 1 | hysteresis before hiding |
 | `third-person.*` | enabled | F5 camera simulation |
 | `prediction.*` | enabled | one-tick movement extrapolation |
-| `targets.*` | ALL | entity selection and vanilla rules |
+| `targets.mode` | ALL | `ALL` (players + mobs), `MOBS_ONLY`, `OFF`, legacy `PLAYERS_ONLY` |
+| `targets.glowing-through-walls` | true | glowing entities are exempt from all hiding |
+| `players.nametag-gate` | true | no player information beyond the nameplate radius |
+| `players.nametag-radius` | 64.0 | normal player radius (blocks) |
+| `players.sneaking-nametag-radius` | 32.0 | radius while the target sneaks |
+| `players.through-walls` | NAKED | `NAKED`, `HIDE` or `FULL` behind walls inside the radius |
+| `mobs.always-hide-below-surface` | true | hide non-player mobs below the surface even with LOS |
 | `nametag.behind-walls` | HIDE | full anti-ESP or nametag-only mode |
-| `surface.keep-visible` | true | surface entities bypass the ray test |
+| `surface.keep-visible` | true | non-player surface entities bypass the ray test |
 | `surface.layers` | 5 | surface band height, matches AntiFreecam's `surface-layers` |
 | `leaks.*` | all on | entity sound/particle/waypoint filtering |
 | `cache.section-ttl-ticks` | 40 | safety refresh for non-Bukkit edits |
+
+## Nameplate radius and graphics settings
+
+Vanilla Java Edition has a fixed client-side nameplate cutoff:
+
+* a player/mob nameplate renders up to **≈64 blocks**;
+* while the target is **sneaking** the client treats the entity as discrete and the cutoff
+  drops to **≈32 blocks** (vanilla `EntityRenderer.shouldShowName` uses
+  `isDiscrete() ? 32 : 64`; the Minecraft Wiki also documents ≈32 blocks behind blocks);
+* the **Entity Distance** video setting (50%–500%, 100% = 160 blocks) scales the distance at
+  which entity *models* are rendered. It does **not** extend the 64-block nameplate limit;
+  render distance can still clip entities earlier;
+* the server must track the entity too. Paper's default `entity-tracking-range.players` is
+  128 blocks, above the client's 64; setting it lower in `spigot.yml` would become an
+  additional cap. AntiESP's own hard limit is `visibility.max-distance` (default 64).
+
+`players.nametag-radius` / `players.sneaking-nametag-radius` reproduce this radius on the
+server. The effective scan radius is `max(visibility.max-distance, players.nametag-radius)`.
+
+### Behaviour matrix
+
+| Observer A sees target B… | Result |
+|---|---|
+| B is a player, clear line of sight, inside radius | full player with equipment/effects |
+| B is a player, behind a wall, inside radius, `through-walls: NAKED` | body only, no armour/hands/effects |
+| B is a player, behind a wall, inside radius, `through-walls: HIDE` | hidden until line of sight is clear |
+| B is a player, behind a wall, inside radius, `through-walls: FULL` | full player with equipment |
+| B is a player, beyond the radius (64, or 32 while B sneaks) | no packets at all, invisible or not |
+| B has the Glowing effect | fully visible to every observer inside the scan radius, no distance/strip/invisibility rules while it lasts |
+| B is a normal mob below the surface band | hidden even with clear line of sight |
+| B is a normal mob on the surface | visible |
+| `targets.mode: MOBS_ONLY` | players are never filtered; non-player entities follow the mob rules |
+| `targets.mode: OFF` | AntiESP filters nothing |
 
 ## Commands and permissions
 

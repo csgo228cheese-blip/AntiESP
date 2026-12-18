@@ -5,6 +5,7 @@ import com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerWa
 import dev.serverdev.antiesp.config.AntiEspConfig;
 import dev.serverdev.antiesp.core.EntityGate;
 import dev.serverdev.antiesp.core.GateMode;
+import dev.serverdev.antiesp.core.PlayerVisibilityPolicy;
 import dev.serverdev.vision.core.occlusion.LineOfSightTester;
 import dev.serverdev.vision.core.occlusion.OcclusionSource;
 import dev.serverdev.antiesp.core.SurfaceBand;
@@ -20,6 +21,7 @@ import org.bukkit.block.Block;
 import org.bukkit.entity.Entity;
 import org.bukkit.entity.EntityType;
 import org.bukkit.entity.LivingEntity;
+import org.bukkit.entity.Mob;
 import org.bukkit.entity.Player;
 import org.bukkit.plugin.Plugin;
 import org.bukkit.potion.PotionEffectType;
@@ -386,7 +388,11 @@ public final class VisibilityEngine implements AntiEspApi {
     // ------------------------------------------------------------------ evaluation
 
     private double maxScanRadius(AntiEspConfig cfg) {
-        return cfg.maxDistance() + (cfg.f5Enabled() ? cfg.f5Distance() : 0.0) + 2.5;
+        double base = cfg.maxDistance();
+        if (cfg.playerNametagGate()) {
+            base = Math.max(base, cfg.playerNametagRadius());
+        }
+        return base + (cfg.f5Enabled() ? cfg.f5Distance() : 0.0) + 2.5;
     }
 
     private void refreshSession(ObserverSession s, AntiEspConfig cfg) {
@@ -409,6 +415,7 @@ public final class VisibilityEngine implements AntiEspApi {
         s.pitch = p.getPitch();
 
         boolean bypass = !cfg.enabled()
+                || cfg.targetsOff()
                 || cfg.isWorldDisabled(s.worldName)
                 || p.hasPermission(cfg.bypassPermission())
                 || (cfg.observerSpectator() == AntiEspConfig.ObserverSpectatorPolicy.BYPASS
@@ -463,10 +470,14 @@ public final class VisibilityEngine implements AntiEspApi {
             if (!cfg.isTypeManaged(e.getType())) continue;
             double dx = e.getX() - s.x, dy = e.getY() - s.eyeY, dz = e.getZ() - s.z;
             if (dx * dx + dy * dy + dz * dz > rSq) continue;
-            // The client may already know entities that the server tracks; be conservative about
-            // claiming the server tracks them (synthetic reveal requires serverTracked == true).
-            boolean assumeServer = dx * dx + dy * dy + dz * dz <= 32.0 * 32.0;
-            createGate(s, e, true, assumeServer);
+            // Ask Paper whether the server actually tracks this entity for the observer. The client
+            // previously received every packet (passthrough was active), so a server-tracked entity
+            // is also client-known. Guessing "not tracked" here used to leave a player permanently
+            // invisible after OFF -> ALL / bypass -> filtering: HIDDEN -> VISIBLE cannot send a
+            // synthetic spawn when serverTracked is false, and the server never re-sends a spawn for
+            // an entity it already tracks.
+            boolean serverTracks = isTrackedBy(e, s.player);
+            createGate(s, e, serverTracks, serverTracks);
         }
         s.dirtyAll = true;
         s.hasEvalSnapshot = false;
@@ -562,7 +573,7 @@ public final class VisibilityEngine implements AntiEspApi {
     }
 
     private boolean isPotentiallyManaged(ObserverSession s, AntiEspConfig cfg) {
-        if (!cfg.enabled()) return false;
+        if (!cfg.enabled() || cfg.targetsOff()) return false;
         if (!s.player.isOnline()) return false;
         if (cfg.isWorldDisabled(s.player.getWorld().getName())) return false;
         if (s.player.hasPermission(cfg.bypassPermission())) return false;
@@ -667,7 +678,8 @@ public final class VisibilityEngine implements AntiEspApi {
             gate = null;
         }
         if (gate == null) {
-            gate = createGate(s, entity, false, false);
+            boolean serverTracks = isTrackedBy(entity, s.player);
+            gate = createGate(s, entity, serverTracks, serverTracks);
         }
         evaluateGate(s, gate, entity, cfg, budget, true);
     }
@@ -707,50 +719,80 @@ public final class VisibilityEngine implements AntiEspApi {
 
         updateGateVelocity(gate, e, now);
         OcclusionSource source = cache.source(s.world);
-        double maxR = cfg.maxDistance() + (cfg.f5Enabled() ? cfg.f5Distance() : 0.0);
+        double maxR = Math.max(cfg.maxDistance(), cfg.playerNametagGate() ? cfg.playerNametagRadius() : 0.0)
+                + (cfg.f5Enabled() ? cfg.f5Distance() : 0.0);
         double qx = clampD(ex, minX, maxX), qy = clampD(ey, minY, maxY), qz = clampD(ez, minZ, maxZ);
         double distSq = sq(ex - qx) + sq(ey - qy) + sq(ez - qz);
         boolean tooFar = distSq > maxR * maxR;
         boolean fog = cfg.blindnessEnabled() && s.blindness && distSq > cfg.blindnessDistance() * cfg.blindnessDistance();
         boolean lava = cfg.lavaFogEnabled() && s.eyeInLava && distSq > cfg.lavaFogDistance() * cfg.lavaFogDistance();
 
-        boolean forceVisible = false;
+        boolean playerTarget = e instanceof Player;
+        boolean mobTarget = !playerTarget && e instanceof Mob;
+        boolean glowing = isGlowing(e);
+        // Glowing entities are exempt from AntiESP hiding for as long as the effect lasts:
+        // the glow outline is visible through walls for every player anyway.
+        boolean glowingVisible = glowing && cfg.glowingThroughWalls();
+        boolean forceVisible = glowingVisible;
         boolean forceHidden = false;
-        boolean glowing = e.isGlowing();
-        if (glowing && cfg.glowingThroughWalls()) forceVisible = true;
-        if (e instanceof LivingEntity le && le.isLeashed()) {
+        if (!glowingVisible && e instanceof LivingEntity le && le.isLeashed()) {
             try {
                 if (le.getLeashHolder() == s.player) forceVisible = true;
             } catch (IllegalStateException raceWithUnleash) {
                 // the leash was removed between isLeashed() and getLeashHolder(); nothing to exempt
             }
         }
-        if (s.player.getVehicle() == e) forceVisible = true;
+        if (!glowingVisible && s.player.getVehicle() == e) forceVisible = true;
         boolean invisible = isInvisible(e);
-        if (cfg.invisiblePolicy() == AntiEspConfig.InvisiblePolicy.HIDE_ALWAYS && invisible && !(glowing && cfg.glowingThroughWalls())) {
+        if (!glowingVisible && cfg.invisiblePolicy() == AntiEspConfig.InvisiblePolicy.HIDE_ALWAYS && invisible) {
             forceHidden = true;
         }
-        if (forceHidden == false && cfg.hidePassengersOfHidden()) {
+        if (!glowingVisible && forceHidden == false && cfg.hidePassengersOfHidden()) {
             Entity vehicle = e.getVehicle();
             if (vehicle != null && vehicle != s.player) {
                 EntityGate vg = s.gates.get(vehicle.getEntityId());
                 if (vg != null && vg.mode() == GateMode.HIDDEN) forceHidden = true;
             }
         }
-        if (!forceVisible && e instanceof Player tp && tp.getGameMode() == GameMode.SPECTATOR
+        if (!glowingVisible && !forceVisible && e instanceof Player tp && tp.getGameMode() == GameMode.SPECTATOR
                 && cfg.targetSpectator() == AntiEspConfig.TargetSpectatorPolicy.SHOW) {
             forceVisible = true;
+        }
+
+        // Player information blackout: no packet about a player is sent beyond the vanilla
+        // nametag radius (64 blocks, 32 while the target sneaks). This applies both to
+        // invisible and visible players; glowing players are exempt above.
+        boolean withinPlayerRadius = true;
+        boolean playerOutOfRange = false;
+        if (playerTarget && !glowingVisible) {
+            Player target = (Player) e;
+            if (cfg.playerNametagGate()) {
+                withinPlayerRadius = PlayerVisibilityPolicy.withinNametagRadius(
+                        distSq, target.isSneaking(), cfg.playerNametagRadius(), cfg.playerSneakingRadius());
+                playerOutOfRange = !withinPlayerRadius;
+            }
         }
 
         boolean visible;
         boolean predictedVisible = false;
         int raysUsed = 0;
-        if (forceHidden || tooFar || fog || lava) {
+        if (glowingVisible) {
+            visible = true;
+        } else if (forceHidden || tooFar || fog || lava || playerOutOfRange) {
             visible = false;
         } else if (forceVisible || distSq < cfg.minDistance() * cfg.minDistance()) {
             visible = true;
-        } else if (cfg.surfaceKeepVisible() && inSurfaceBand(s, e, ty, cfg)) {
+        } else if (!playerTarget && cfg.surfaceKeepVisible() && inSurfaceBand(s, e, ty, cfg)) {
+            // Players are handled by the nametag gate + through-walls policy below, so the
+            // surface shortcut must not make an occluded player fully armoured through a wall.
             visible = true;
+        } else if (playerTarget && cfg.playerThroughWalls() == AntiEspConfig.PlayerThroughWalls.FULL
+                && withinPlayerRadius) {
+            visible = true;
+        } else if (mobTarget && cfg.mobsAlwaysHideBelowSurface() && !inSurfaceBand(s, e, ty, cfg)) {
+            // Normal mobs below the surface are hidden in every case, even with a clear
+            // line of sight. Glowing mobs were already exempted above.
+            visible = false;
         } else {
             int nowRays = testLineOfSight(s, source, minX, minY, minZ, maxX, maxY, maxZ, cfg);
             raysUsed += Math.abs(nowRays);
@@ -767,11 +809,18 @@ public final class VisibilityEngine implements AntiEspApi {
 
         // Desired level
         int desired;
-        if (!forceHidden && (visible || predictedVisible)) {
+        if (glowingVisible || (!forceHidden && !playerOutOfRange && (visible || predictedVisible))) {
             desired = VisibilityStateMachine.LEVEL_VISIBLE;
+        } else if (!glowingVisible && !forceHidden && !tooFar && !fog && !lava && !playerOutOfRange
+                && playerTarget && withinPlayerRadius && !invisible
+                && PlayerVisibilityPolicy.strippedThroughWalls(false, cfg.playerNametagGate(), withinPlayerRadius,
+                cfg.playerThroughWalls())) {
+            // Player C inside the nametag radius but behind blocks: the body is sent, armour
+            // and potion effects are not ("naked through walls").
+            desired = VisibilityStateMachine.LEVEL_STRIPPED;
         } else {
             boolean nametag = cfg.nametagPolicy() == AntiEspConfig.NametagPolicy.NAMETAG
-                    && !forceHidden && !tooFar && !fog && !lava && !invisible
+                    && !forceHidden && !tooFar && !fog && !lava && !invisible && !playerOutOfRange
                     && wouldShowNametag(e);
             desired = nametag ? VisibilityStateMachine.LEVEL_STRIPPED : VisibilityStateMachine.LEVEL_HIDDEN;
         }
@@ -1016,6 +1065,18 @@ public final class VisibilityEngine implements AntiEspApi {
 
     private static boolean isInvisible(Entity e) {
         return e.isInvisible() || (e instanceof LivingEntity le && le.hasPotionEffect(PotionEffectType.INVISIBILITY));
+    }
+
+    private static boolean isTrackedBy(Entity entity, Player observer) {
+        try {
+            return entity.isTrackedBy(observer);
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    private static boolean isGlowing(Entity e) {
+        return e.isGlowing() || (e instanceof LivingEntity le && le.hasPotionEffect(PotionEffectType.GLOWING));
     }
 
     private static boolean wouldShowNametag(Entity e) {

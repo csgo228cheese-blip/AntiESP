@@ -5,8 +5,8 @@ prefix: "<dark_gray>[<aqua>AntiESP</aqua>]</dark_gray> "
 no-permission: "<red>You don't have permission to use this command."
 usage: "<yellow>Usage: <white>/antiesp <subcommand></white> <gray>(status, stats, reload, ray, bench, debug)</gray>"
 
-status.header: "<gray>AntiESP <white>1.0.0</white> - entity visibility module</gray>"
-status.settings: "<gray>enabled=<white><enabled></white> interval=<white><interval></white>t max-distance=<white><distance></white> nametag=<white><nametag></white> f5=<white><f5></white> prediction=<white><prediction></white> targets=<white><targets></white> surface=<white><surface></white> surface-layers=<white><surface-layers></white></gray>"
+status.header: "<gray>AntiESP <white>1.1.0</white> - entity visibility module</gray>"
+status.settings: "<gray>enabled=<white><enabled></white> interval=<white><interval></white>t max-distance=<white><distance></white> nametag=<white><nametag></white> f5=<white><f5></white> prediction=<white><prediction></white> targets=<white><targets></white> surface=<white><surface></white> surface-layers=<white><surface-layers></white> players=<white><players></white> through-walls=<white><through-walls></white> mobs-below-surface=<white><mobs-below></white></gray>"
 status.counts: "<gray>observers=<white><observers></white> gates=<white><gates></white> hidden=<white><hidden></white> stripped=<white><stripped></white> cached-chunks=<white><chunks></white></gray>"
 status.diagnostics: "<dark_gray><diagnostics></dark_gray>"
 

@@ -248,7 +248,10 @@ public final class PacketGateListener extends PacketListenerAbstract {
         int id = readVarInt(buf, ri);
         EntityGate gate = s.gates.get(id);
         if (gate == null) return;
-        if (gate.mode() == GateMode.HIDDEN) {
+        if (gate.mode() == GateMode.HIDDEN
+                || (kind == K_EFFECT && gate.mode() != GateMode.VISIBLE)) {
+            // Effects are also dropped for STRIPPED entities: a "naked" body observed through
+            // a wall must not leak potion swirls or the effect metadata.
             event.setCancelled(true);
             engine.addPacketsDropped(1);
         }

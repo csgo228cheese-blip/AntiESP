@@ -22,6 +22,8 @@ public record AntiEspConfig(
         ThirdPerson thirdPerson,
         Prediction prediction,
         Targets targets,
+        Players players,
+        Mobs mobs,
         Nametag nametag,
         Leaks leaks,
         Surface surface,
@@ -30,10 +32,25 @@ public record AntiEspConfig(
         Diagnostics diagnostics) {
 
     public enum ObserverSpectatorPolicy { BYPASS, HIDE }
-    public enum TargetMode { ALL, PLAYERS_ONLY }
+    /**
+     * ALL - players and non-player entities are managed.
+     * PLAYERS_ONLY - legacy alias kept for old configs; only players are managed.
+     * MOBS_ONLY - every non-player entity is managed, players are never touched.
+     * OFF - AntiESP does not filter anything.
+     */
+    public enum TargetMode { ALL, PLAYERS_ONLY, MOBS_ONLY, OFF }
     public enum TargetSpectatorPolicy { HIDE, SHOW }
     public enum InvisiblePolicy { NORMAL, HIDE_ALWAYS }
     public enum NametagPolicy { HIDE, NAMETAG }
+    /**
+     * What an observer sees of a player target that is inside the nametag radius but does
+     * not have a clear line of sight.
+     * NAKED - the player is shown without equipment and effects (armour cannot be seen
+     *         through walls, so it is not sent).
+     * HIDE - the player is hidden until line of sight is clear.
+     * FULL - the player is shown with equipment/effects like a visible target.
+     */
+    public enum PlayerThroughWalls { NAKED, HIDE, FULL }
 
     public record Performance(int checkIntervalTicks, int maxRaysPerTick, int maxRevealsPerSecondPerObserver) {
         public Performance {
@@ -87,6 +104,17 @@ public record AntiEspConfig(
             includedTypes = includedTypes == null ? Set.of() : Collections.unmodifiableSet(includedTypes);
             excludedTypes = excludedTypes == null ? Set.of() : Collections.unmodifiableSet(excludedTypes);
         }
+    }
+
+    public record Players(boolean nametagGate, double nametagRadius, double sneakingNametagRadius,
+                          PlayerThroughWalls throughWalls) {
+        public Players {
+            nametagRadius = clampDouble(nametagRadius, 16.0, 512.0);
+            sneakingNametagRadius = clampDouble(sneakingNametagRadius, 0.0, nametagRadius);
+        }
+    }
+
+    public record Mobs(boolean alwaysHideBelowSurface) {
     }
 
     public record Nametag(NametagPolicy behindWalls) {
@@ -147,12 +175,19 @@ public record AntiEspConfig(
                 c.getDouble("prediction.lead-ticks", 1.0),
                 c.getDouble("prediction.max-speed", 80.0));
         Targets targets = new Targets(
-                enumOf(TargetMode.class, c.getString("targets.mode", "ALL"), TargetMode.ALL),
+                targetModeOf(c, "targets.mode", TargetMode.ALL),
                 entityTypes(c.getStringList("targets.included-types")),
                 entityTypes(c.getStringList("targets.excluded-types")),
                 enumOf(TargetSpectatorPolicy.class, c.getString("targets.spectators", "HIDE"), TargetSpectatorPolicy.HIDE),
                 enumOf(InvisiblePolicy.class, c.getString("targets.invisible-entities", "NORMAL"), InvisiblePolicy.NORMAL),
                 c.getBoolean("targets.glowing-through-walls", true));
+        Players players = new Players(
+                c.getBoolean("players.nametag-gate", true),
+                c.getDouble("players.nametag-radius", 64.0),
+                c.getDouble("players.sneaking-nametag-radius", 32.0),
+                enumOf(PlayerThroughWalls.class, c.getString("players.through-walls", "NAKED"),
+                        PlayerThroughWalls.NAKED));
+        Mobs mobs = new Mobs(c.getBoolean("mobs.always-hide-below-surface", true));
         Nametag nametag = new Nametag(enumOf(NametagPolicy.class,
                 c.getString("nametag.behind-walls", "HIDE"), NametagPolicy.HIDE));
         Leaks leaks = new Leaks(
@@ -172,9 +207,9 @@ public record AntiEspConfig(
         Cache cache = new Cache(c.getInt("cache.section-ttl-ticks", 40));
         Access access = new Access(c.getString("access.bypass-permission", "antiesp.bypass"));
         Diagnostics diagnostics = new Diagnostics(c.getBoolean("diagnostics.debug-log", false));
-        int configVersion = c.getInt("config-version", 1);
+        int configVersion = c.getInt("config-version", 2);
         return new AntiEspConfig(configVersion, c.getBoolean("enabled", true), performance, visibility, thirdPerson,
-                prediction, targets, nametag, leaks, surface, cache, access, diagnostics);
+                prediction, targets, players, mobs, nametag, leaks, surface, cache, access, diagnostics);
     }
 
     // ---- flat accessors keep the hot path free of nested-record navigation noise ----
@@ -271,6 +306,30 @@ public record AntiEspConfig(
         return targets.glowingThroughWalls();
     }
 
+    public boolean playerNametagGate() {
+        return players.nametagGate();
+    }
+
+    public double playerNametagRadius() {
+        return players.nametagRadius();
+    }
+
+    public double playerSneakingRadius() {
+        return players.sneakingNametagRadius();
+    }
+
+    public PlayerThroughWalls playerThroughWalls() {
+        return players.throughWalls();
+    }
+
+    public boolean mobsAlwaysHideBelowSurface() {
+        return mobs.alwaysHideBelowSurface();
+    }
+
+    public boolean targetsOff() {
+        return targets.mode() == TargetMode.OFF;
+    }
+
     public NametagPolicy nametagPolicy() {
         return nametag.behindWalls();
     }
@@ -344,7 +403,19 @@ public record AntiEspConfig(
 
     public boolean isTypeManaged(EntityType type) {
         if (type == null) return false;
-        if (targets.mode() == TargetMode.PLAYERS_ONLY && type != EntityType.PLAYER) return false;
+        switch (targets.mode()) {
+            case OFF -> {
+                return false;
+            }
+            case PLAYERS_ONLY -> {
+                if (type != EntityType.PLAYER) return false;
+            }
+            case MOBS_ONLY -> {
+                if (type == EntityType.PLAYER) return false;
+            }
+            default -> {
+            }
+        }
         if (!targets.includedTypes().isEmpty() && !targets.includedTypes().contains(type)) return false;
         return !targets.excludedTypes().contains(type);
     }
@@ -378,6 +449,18 @@ public record AntiEspConfig(
             }
         }
         return set;
+    }
+
+    /**
+     * YAML 1.1 parses the bare word {@code OFF} as boolean false. Accept that spelling so
+     * {@code mode: OFF} works without quotes in config.yml.
+     */
+    private static TargetMode targetModeOf(FileConfiguration c, String path, TargetMode fallback) {
+        Object raw = c.get(path);
+        if (raw instanceof Boolean value) {
+            return value ? fallback : TargetMode.OFF;
+        }
+        return enumOf(TargetMode.class, raw == null ? null : raw.toString(), fallback);
     }
 
     private static <E extends Enum<E>> E enumOf(Class<E> type, String raw, E fallback) {

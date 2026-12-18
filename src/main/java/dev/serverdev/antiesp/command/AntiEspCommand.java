@@ -72,7 +72,10 @@ public final class AntiEspCommand implements BasicCommand {
                 "prediction", String.valueOf(cfg.predictEnabled()),
                 "targets", cfg.targetMode().name(),
                 "surface", String.valueOf(cfg.surfaceKeepVisible()),
-                "surface-layers", String.valueOf(cfg.surfaceLayers())));
+                "surface-layers", String.valueOf(cfg.surfaceLayers()),
+                "players", cfg.playerNametagGate() ? cfg.playerNametagRadius() + "/" + cfg.playerSneakingRadius() : "off",
+                "through-walls", cfg.playerThroughWalls().name(),
+                "mobs-below", cfg.mobsAlwaysHideBelowSurface() ? "HIDE" : "LOS"));
         int gates = 0, hidden = 0, stripped = 0;
         for (ObserverSession s : engine.sessions()) {
             gates += s.gates.size();

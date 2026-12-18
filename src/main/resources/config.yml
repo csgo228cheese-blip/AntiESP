@@ -2,12 +2,13 @@
 # AntiESP - packet-level, voxel ray-traced entity visibility
 #
 # AntiESP owns ENTITIES only. Terrain/underground masking is provided by AntiFreecam and ore
-# obfuscation by Orebfuscator; the three modules must not duplicate each other's work.
+# hiding by AntiOre; the modules must not duplicate each other's work.
 #
 # config-version is maintained by the plugin. Do not edit it manually.
+# Missing keys fall back to the defaults documented here, so old configs keep working.
 # --------------------------------------------------------------------------------------
 
-config-version: 1
+config-version: 2
 
 enabled: true
 
@@ -19,13 +20,15 @@ performance:
   # Global ray budget per evaluation pass. The engine round-robins observers when the budget
   # runs out, so worst-case latency stays bounded under extreme load. 12000 rays ~= 2-5 ms.
   max-rays-per-tick: 12000
-  # Anti-flicker safety valve: maximum HIDDEN -> VISIBLE transitions per observer per second.
+  # Anti-flicker safety valve: maximum VISIBLE transitions per observer per second.
   # Hide transitions are never rate-limited (security first).
   max-reveals-per-second-per-observer: 40
 
 visibility:
-  # Hide entities farther than this from the observer's eye (vanilla entity render distance is
-  # controlled by the server tracking range; this is an additional hard limit).
+  # Hard scan radius in blocks. Entity packets outside it are suppressed when the entity is
+  # managed. The effective scan radius is max(max-distance, players.nametag-radius).
+  # Paper's default entity-tracking-range.players is 128, so with the default 64 the plugin
+  # limit is what hides entities; set this to 128 if you want glowing entities to show farther.
   max-distance: 64.0
   # Entities closer than this are always visible (prevents point-blank pop-in).
   min-distance: 0.5
@@ -45,10 +48,10 @@ visibility:
     distance: 2.0                 # when the observer's eye is inside lava
 
 surface:
-  # Entities inside the top layers of their terrain column (standing on the surface or within
-  # `layers` blocks of the column's highest non-air block) are never hidden by the ray-tracing
-  # step, mirroring AntiFreecam keeping the top surface layers real. Distance limits, blindness/
-  # lava fog, invisible-entity policy and forced hiding still apply.
+  # Non-player entities inside the top layers of their terrain column (standing on the surface
+  # or within `layers` blocks of the column's highest non-air block) are never hidden by the
+  # ray-tracing step, mirroring AntiFreecam keeping the top surface layers real. Player targets
+  # are NOT shortened by this shortcut: they follow the nametag gate in `players`.
   keep-visible: true
   # Band height in blocks, matching AntiFreecam's surface-layers (5 = surface, surface-1..surface-4).
   # 0 disables the surface exemption while leaving keep-visible on.
@@ -70,14 +73,49 @@ prediction:
   max-speed: 80.0
 
 targets:
-  mode: ALL                       # ALL entities (players, mobs, items, ...) or PLAYERS_ONLY
-  # When mode=ALL, these are optional whitelist/blacklist filters (Bukkit EntityType names).
+  # ALL       - players and non-player entities (the full stack)
+  # MOBS_ONLY - hide non-player entities only; players are never touched
+  # OFF       - AntiESP does not filter anything (pass-through)
+  # PLAYERS_ONLY - legacy alias kept for old configs; only players are managed
+  mode: ALL
+  # Optional whitelist/blacklist filters (Bukkit EntityType names), applied after `mode`.
   included-types: []              # if non-empty, ONLY these types are hidden (others always visible)
   excluded-types: []              # never hidden
   spectators: HIDE                # HIDE: spectator-mode targets are hidden like anyone else
   invisible-entities: NORMAL      # NORMAL: invisible entities still follow occlusion rules;
                                   # HIDE_ALWAYS: invisible entities are hidden even in the open
-  glowing-through-walls: true     # vanilla: glowing entities are visible through walls (server-granted)
+  glowing-through-walls: true     # ANY entity with the Glowing effect (potion or /glow) is fully
+                                  # exempt from AntiESP hiding inside the scan radius for as long as
+                                  # the effect lasts: no wall, distance, strip or invisibility rule
+                                  # applies to it. Raise visibility.max-distance to 128 if glow
+                                  # outlines should follow server player tracking range.
+                                  # The effect expiration event re-evaluates the entity immediately.
+
+players:
+  # Player targets only. The vanilla client renders a player nameplate up to ~64 blocks
+  # (32 blocks while the target sneaks, because the sneak key makes the entity "discrete").
+  # The client's Entity Distance slider (50%-500%, 100% = 160 blocks) scales model rendering,
+  # and render distance can cut it further, but neither extends the 64-block nameplate limit.
+  # Server tracking: Paper's default entity-tracking-range.players is 128, above the nameplate
+  # radius; a lower spigot.yml value would become the real cap in addition to this gate.
+  nametag-gate: true              # hide every player packet beyond the nameplate radius
+  nametag-radius: 64.0            # normal target (vanilla ~64 blocks in the open)
+  sneaking-nametag-radius: 32.0   # target is sneaking (vanilla ~32 blocks)
+  # What the observer sees of a player inside the radius but behind blocks (no line of sight):
+  # NAKED - send the player body but strip armour, hands and potion effects: through a wall
+  #         you cannot see whether the player is armoured, so it is rendered naked.
+  # HIDE  - hide the player until line of sight is clear.
+  # FULL  - send the player with full equipment/effects even through walls.
+  # In all modes an invisible player is only sent inside the nametag radius (and only rendered
+  # by the client within the usual invisibility rules), and glowing players are exempt above.
+  through-walls: NAKED
+
+mobs:
+  # Normal mobs (non-player LivingEntity mobs) are hidden in every case while they are not
+  # in the surface band, even if the observer has a clear line of sight to them. Glowing mobs
+  # are exempt; surface mobs are visible. Set to false to fall back to ray-traced line of sight
+  # for mobs below the surface (the previous behaviour).
+  always-hide-below-surface: true
 
 nametag:
   # Vanilla renders player (and named mob) nametags through walls unless the target is sneaking or
@@ -92,7 +130,7 @@ leaks:
   sound-radius: 2.0
   particles-near-hidden: true     # cancel particles inside a hidden entity's box (potion swirls, damage, ...)
   particle-radius: 2.0
-  locator-bar-waypoints: true     # 1.21.6+ locator bar: suppress waypoints of hidden players, replay on reveal
+  locator-bar-waypoints: true     # 1.21.6+ locator bar: suppress waypoints of hidden/stripped players, replay on full reveal
   sanitize-passengers: true       # remove hidden passengers from SET_PASSENGERS
   hide-passengers-of-hidden-vehicles: true  # entities riding a hidden vehicle are hidden too
   block-break-animation: true     # hide BLOCK_BREAK_ANIMATION sent on behalf of a hidden breaker
