@@ -7,14 +7,16 @@ become visible, a complete spawn bundle is reconstructed.
 
 AntiESP is the entity module of a server-side visibility stack:
 
-* **AntiFreecam** — terrain and block visibility.
+* [AntiCore](https://github.com/csgo228cheese-blip/AntiCore) — shared terrain cache, ray tracing and visibility core.
 * **AntiESP** — entity visibility (this plugin).
-* **Orebfuscator** — visible-ore obfuscation.
+* [AntiFreecam](https://github.com/csgo228cheese-blip/AntiFreecam) — terrain and block visibility.
+* [AntiOre](https://github.com/csgo228cheese-blip/AntiOre) — visible-ore hiding.
 
 ## Requirements
 
 * Paper 1.21.11 (or a compatible fork)
 * Java 21
+* [AntiCore](https://github.com/csgo228cheese-blip/AntiCore) 1.0.0
 * PacketEvents 2.15.0 (installed as a server plugin)
 
 ## Build
@@ -33,9 +35,12 @@ mvn test
 
 ## Install
 
-1. Put `packetevents-spigot-2.15.0.jar` in `plugins/`.
+1. Put `packetevents-spigot-2.15.0.jar` and `AntiCore-1.0.0.jar` in `plugins/`.
 2. Put `antiesp-1.0.0.jar` in `plugins/`.
 3. Restart the server. The default `config.yml` is created on first start.
+
+AntiESP is a Paper plugin (`paper-plugin.yml`, no Bukkit `plugin.yml`) and declares AntiCore as a
+required dependency with `join-classpath: true`.
 
 ## Features
 
@@ -44,7 +49,10 @@ mvn test
   velocity, passengers and leash.
 * Ray tracing against real block collision shapes (slabs, stairs, walls, closed doors,
   trapdoors, chests, snow layers, …). Glass, panes, leaves, fences, bars and liquids are
-  see-through.
+  see-through. The ray/LOS primitives come from AntiCore; AntiESP keeps its shape-accurate
+  occlusion cache because entity hitboxes need partial collision boxes.
+* Surface exemption: entities in the top `surface.layers` blocks of their column can stay
+  visible without a ray test, mirroring AntiFreecam's surface protection.
 * Multi-sample hitbox rays, third-person camera clipping and one-tick movement
   prediction.
 * Hides entity packets for mobs, players, items, projectiles and all other entity types
@@ -70,6 +78,8 @@ mvn test
 | `prediction.*` | enabled | one-tick movement extrapolation |
 | `targets.*` | ALL | entity selection and vanilla rules |
 | `nametag.behind-walls` | HIDE | full anti-ESP or nametag-only mode |
+| `surface.keep-visible` | true | surface entities bypass the ray test |
+| `surface.layers` | 5 | surface band height, matches AntiFreecam's `surface-layers` |
 | `leaks.*` | all on | entity sound/particle/waypoint filtering |
 | `cache.section-ttl-ticks` | 40 | safety refresh for non-Bukkit edits |
 
@@ -89,9 +99,10 @@ mvn test
 ## Integration
 
 AntiESP registers `dev.serverdev.vision.api.WorldVisibilityService` and `AntiEspApi`
-through Bukkit's `ServicesManager`. AntiFreecam and AntiESP split the work by ownership:
-terrain belongs to AntiFreecam, entities to AntiESP. Neither module duplicates the
-other's packet filtering.
+through Bukkit's `ServicesManager`. The shared voxel ray caster, section masks and LOS
+tester live in AntiCore; AntiESP owns only the entity decision, packet gating and its
+shape-accurate occlusion cache. AntiCore, AntiFreecam and AntiESP each own one job:
+terrain, terrain policy and entities.
 
 ## License
 

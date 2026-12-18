@@ -1,5 +1,8 @@
 package dev.serverdev.antiesp.core;
 
+import dev.serverdev.vision.core.occlusion.SectionMask;
+import dev.serverdev.vision.core.occlusion.VoxelBox;
+
 import java.util.ArrayList;
 import java.util.List;
 

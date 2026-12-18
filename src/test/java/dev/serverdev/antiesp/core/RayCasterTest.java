@@ -1,5 +1,9 @@
 package dev.serverdev.antiesp.core;
 
+import dev.serverdev.vision.core.occlusion.LineOfSightTester;
+import dev.serverdev.vision.core.occlusion.RayCaster;
+import dev.serverdev.vision.core.occlusion.VoxelBox;
+
 import org.junit.jupiter.api.Test;
 
 import java.util.Random;

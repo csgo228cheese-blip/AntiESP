@@ -24,6 +24,7 @@ public record AntiEspConfig(
         Targets targets,
         Nametag nametag,
         Leaks leaks,
+        Surface surface,
         Cache cache,
         Access access,
         Diagnostics diagnostics) {
@@ -101,6 +102,12 @@ public record AntiEspConfig(
         }
     }
 
+    public record Surface(boolean keepVisible, int layers) {
+        public Surface {
+            layers = clampInt(layers, 0, 32);
+        }
+    }
+
     public record Cache(long sectionTtlTicks) {
         public Cache {
             sectionTtlTicks = clampInt((int) Math.min(Integer.MAX_VALUE, sectionTtlTicks), 0, 200_000);
@@ -159,12 +166,15 @@ public record AntiEspConfig(
                 c.getBoolean("leaks.hide-passengers-of-hidden-vehicles", true),
                 c.getBoolean("leaks.block-break-animation", true),
                 c.getBoolean("leaks.damage-event-sources", true));
+        Surface surface = new Surface(
+                c.getBoolean("surface.keep-visible", true),
+                c.getInt("surface.layers", 5));
         Cache cache = new Cache(c.getInt("cache.section-ttl-ticks", 40));
         Access access = new Access(c.getString("access.bypass-permission", "antiesp.bypass"));
         Diagnostics diagnostics = new Diagnostics(c.getBoolean("diagnostics.debug-log", false));
         int configVersion = c.getInt("config-version", 1);
         return new AntiEspConfig(configVersion, c.getBoolean("enabled", true), performance, visibility, thirdPerson,
-                prediction, targets, nametag, leaks, cache, access, diagnostics);
+                prediction, targets, nametag, leaks, surface, cache, access, diagnostics);
     }
 
     // ---- flat accessors keep the hot path free of nested-record navigation noise ----
@@ -303,6 +313,14 @@ public record AntiEspConfig(
 
     public boolean hideDamageSource() {
         return leaks.damageEventSources();
+    }
+
+    public boolean surfaceKeepVisible() {
+        return surface.keepVisible();
+    }
+
+    public int surfaceLayers() {
+        return surface.layers();
     }
 
     public long sectionTtlTicks() {

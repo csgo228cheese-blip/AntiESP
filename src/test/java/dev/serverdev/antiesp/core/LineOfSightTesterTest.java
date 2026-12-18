@@ -1,5 +1,7 @@
 package dev.serverdev.antiesp.core;
 
+import dev.serverdev.vision.core.occlusion.LineOfSightTester;
+
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.*;

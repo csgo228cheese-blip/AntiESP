@@ -1,5 +1,7 @@
 package dev.serverdev.antiesp.core;
 
+import dev.serverdev.vision.core.util.Int2ObjectMap;
+
 import org.junit.jupiter.api.Test;
 
 import java.util.HashMap;

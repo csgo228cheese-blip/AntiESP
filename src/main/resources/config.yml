@@ -44,6 +44,16 @@ visibility:
     enabled: true
     distance: 2.0                 # when the observer's eye is inside lava
 
+surface:
+  # Entities inside the top layers of their terrain column (standing on the surface or within
+  # `layers` blocks of the column's highest non-air block) are never hidden by the ray-tracing
+  # step, mirroring AntiFreecam keeping the top surface layers real. Distance limits, blindness/
+  # lava fog, invisible-entity policy and forced hiding still apply.
+  keep-visible: true
+  # Band height in blocks, matching AntiFreecam's surface-layers (5 = surface, surface-1..surface-4).
+  # 0 disables the surface exemption while leaving keep-visible on.
+  layers: 5
+
 third-person:
   # F5 camera support: a target that is occluded from the eye but visible from the third-person
   # camera is visible (otherwise F5 becomes unusable / leaks incorrect information).

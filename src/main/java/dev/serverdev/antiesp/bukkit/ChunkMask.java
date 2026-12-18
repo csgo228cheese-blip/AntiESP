@@ -1,12 +1,15 @@
 package dev.serverdev.antiesp.bukkit;
 
-import dev.serverdev.antiesp.core.SectionMask;
+import dev.serverdev.vision.core.occlusion.SectionMask;
 import dev.serverdev.antiesp.core.SectionMaskBuilder;
-import dev.serverdev.antiesp.core.VoxelBox;
+import dev.serverdev.vision.core.occlusion.VoxelBox;
 import org.bukkit.Chunk;
+import org.bukkit.HeightMap;
 import org.bukkit.Material;
 import org.bukkit.World;
 import org.bukkit.block.Block;
+
+import java.util.Arrays;
 
 /**
  * Lazy, main-thread-only occlusion cache of one chunk. Every 16^3 section is built on first use from
@@ -21,6 +24,8 @@ final class ChunkMask {
     private final SectionMask[] sections;
     private final boolean[] dirty;
     private final long[] builtAt;
+    private int[] surfaceHeights;
+    private long surfaceBuiltAt;
     long lastUsedTick;
 
     ChunkMask(BukkitOcclusionCache cache, World world, int chunkX, int chunkZ) {
@@ -57,6 +62,47 @@ final class ChunkMask {
             dirty[i] = true;
             sections[i] = null;
         }
+    }
+
+    void markSurfaceDirty() {
+        surfaceHeights = null;
+    }
+
+    /** Highest non-air block Y per column (world Y), built lazily and refreshed on the section TTL. */
+    int surfaceY(int localX, int localZ) {
+        long now = cache.currentTick();
+        int[] heights = surfaceHeights;
+        if (heights == null) {
+            heights = buildSurface();
+            surfaceHeights = heights;
+            surfaceBuiltAt = now;
+        } else {
+            long ttl = cache.ttlTicks();
+            if (ttl > 0 && now - surfaceBuiltAt >= ttl) {
+                heights = buildSurface();
+                surfaceHeights = heights;
+                surfaceBuiltAt = now;
+            }
+        }
+        lastUsedTick = now;
+        return heights[(localZ << 4) | localX];
+    }
+
+    private int[] buildSurface() {
+        int[] heights = new int[256];
+        int floor = world.getMinHeight() - 1;
+        if (!world.isChunkLoaded(chunkX, chunkZ)) {
+            Arrays.fill(heights, floor);
+            return heights;
+        }
+        for (int lz = 0; lz < 16; lz++) {
+            int worldZ = (chunkZ << 4) + lz;
+            for (int lx = 0; lx < 16; lx++) {
+                int worldX = (chunkX << 4) + lx;
+                heights[(lz << 4) | lx] = world.getHighestBlockYAt(worldX, worldZ, HeightMap.WORLD_SURFACE);
+            }
+        }
+        return heights;
     }
 
     SectionMask getOrBuild(int sectionY) {
@@ -123,3 +169,4 @@ final class ChunkMask {
         return builder.build();
     }
 }
+

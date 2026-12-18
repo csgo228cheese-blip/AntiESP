@@ -12,7 +12,6 @@ import dev.serverdev.vision.api.WorldVisibilityService;
 import org.bukkit.Bukkit;
 import org.bukkit.Location;
 import org.bukkit.World;
-import org.bukkit.command.PluginCommand;
 import org.bukkit.plugin.ServicePriority;
 import org.bukkit.plugin.java.JavaPlugin;
 import org.bukkit.scheduler.BukkitTask;
@@ -66,11 +65,9 @@ public final class AntEspPlugin extends JavaPlugin {
         Bukkit.getServicesManager().register(AntiEspApi.class, engine, this, ServicePriority.Normal);
 
         AntiEspCommand command = new AntiEspCommand(this, engine, cache, new dev.serverdev.antiesp.text.Messages(this));
-        PluginCommand pc = getCommand("antiesp");
-        if (pc != null) {
-            pc.setExecutor(command);
-            pc.setTabCompleter(command);
-        }
+        getLifecycleManager().registerEventHandler(
+                io.papermc.paper.plugin.lifecycle.event.types.LifecycleEvents.COMMANDS,
+                event -> event.registrar().register("antiesp", java.util.List.of("aesp"), command));
 
         // existing online players (plugin reload/enable): build sessions and gates
         for (var p : Bukkit.getOnlinePlayers()) {

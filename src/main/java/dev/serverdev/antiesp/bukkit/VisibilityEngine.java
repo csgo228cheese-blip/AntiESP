@@ -5,8 +5,9 @@ import com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerWa
 import dev.serverdev.antiesp.config.AntiEspConfig;
 import dev.serverdev.antiesp.core.EntityGate;
 import dev.serverdev.antiesp.core.GateMode;
-import dev.serverdev.antiesp.core.LineOfSightTester;
-import dev.serverdev.antiesp.core.OcclusionSource;
+import dev.serverdev.vision.core.occlusion.LineOfSightTester;
+import dev.serverdev.vision.core.occlusion.OcclusionSource;
+import dev.serverdev.antiesp.core.SurfaceBand;
 import dev.serverdev.antiesp.core.VisibilityStateMachine;
 import dev.serverdev.vision.api.AntiEspApi;
 import io.github.retrooper.packetevents.util.SpigotConversionUtil;
@@ -86,8 +87,8 @@ public final class VisibilityEngine implements AntiEspApi {
 
     private static final class WorldGrid {
         final World world;
-        final dev.serverdev.antiesp.core.Long2ObjectMap<ArrayList<Entity>> cells =
-                new dev.serverdev.antiesp.core.Long2ObjectMap<>(64);
+        final dev.serverdev.vision.core.util.Long2ObjectMap<ArrayList<Entity>> cells =
+                new dev.serverdev.vision.core.util.Long2ObjectMap<>(64);
 
         WorldGrid(World world) {
             this.world = world;
@@ -748,6 +749,8 @@ public final class VisibilityEngine implements AntiEspApi {
             visible = false;
         } else if (forceVisible || distSq < cfg.minDistance() * cfg.minDistance()) {
             visible = true;
+        } else if (cfg.surfaceKeepVisible() && inSurfaceBand(s, e, ty, cfg)) {
+            visible = true;
         } else {
             int nowRays = testLineOfSight(s, source, minX, minY, minZ, maxX, maxY, maxZ, cfg);
             raysUsed += Math.abs(nowRays);
@@ -859,6 +862,12 @@ public final class VisibilityEngine implements AntiEspApi {
             gate.beginTransition(VisibilityStateMachine.toGateMode(oldLevel));
             plugin.getLogger().log(Level.WARNING, "AntiESP: failed to apply visibility transition for entity " + gate.entityId, t);
         }
+    }
+
+    private boolean inSurfaceBand(ObserverSession s, Entity e, double feetY, AntiEspConfig cfg) {
+        int blockX = (int) Math.floor(e.getX());
+        int blockZ = (int) Math.floor(e.getZ());
+        return SurfaceBand.contains(cache.surfaceY(s.world, blockX, blockZ), feetY, cfg.surfaceLayers());
     }
 
     private boolean allowReveal(ObserverSession s, AntiEspConfig cfg) {
@@ -1154,5 +1163,6 @@ public final class VisibilityEngine implements AntiEspApi {
     }
 
 }
+
 
 

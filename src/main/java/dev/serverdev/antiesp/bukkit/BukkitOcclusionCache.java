@@ -1,9 +1,9 @@
 package dev.serverdev.antiesp.bukkit;
 
-import dev.serverdev.antiesp.core.Long2ObjectMap;
-import dev.serverdev.antiesp.core.OcclusionSource;
-import dev.serverdev.antiesp.core.RayCaster;
-import dev.serverdev.antiesp.core.SectionMask;
+import dev.serverdev.vision.core.util.Long2ObjectMap;
+import dev.serverdev.vision.core.occlusion.OcclusionSource;
+import dev.serverdev.vision.core.occlusion.RayCaster;
+import dev.serverdev.vision.core.occlusion.SectionMask;
 import dev.serverdev.vision.api.WorldVisibilityService;
 import org.bukkit.Bukkit;
 import org.bukkit.World;
@@ -121,6 +121,25 @@ public final class BukkitOcclusionCache implements WorldVisibilityService {
         return ((long) cx << 32) | (cz & 0xFFFFFFFFL);
     }
 
+    /**
+     * Highest non-air block Y at the column (WORLD_SURFACE heightmap), cached per chunk with the
+     * section TTL and invalidated on block changes/chunk unload. Returns null if the chunk is not loaded.
+     */
+    public Integer surfaceY(World world, int blockX, int blockZ) {
+        if (world == null) return null;
+        WorldCache wc = cacheFor(world);
+        int cx = blockX >> 4;
+        int cz = blockZ >> 4;
+        long key = chunkKey(cx, cz);
+        ChunkMask mask = wc.chunks.get(key);
+        if (mask == null) {
+            if (!wc.world.isChunkLoaded(cx, cz)) return null;
+            mask = new ChunkMask(this, wc.world, cx, cz);
+            wc.chunks.put(key, mask);
+        }
+        return mask.surfaceY(blockX & 15, blockZ & 15);
+    }
+
     private SectionMask section(WorldCache wc, int cx, int sy, int cz) {
         long key = chunkKey(cx, cz);
         ChunkMask mask = wc.chunks.get(key);
@@ -156,7 +175,7 @@ public final class BukkitOcclusionCache implements WorldVisibilityService {
     @Override
     public boolean isPointOccluded(World world, double x, double y, double z) {
         if (world == null) return false;
-        return dev.serverdev.antiesp.core.LineOfSightTester.isPointOccluded(cacheFor(world).source, x, y, z);
+        return dev.serverdev.vision.core.occlusion.LineOfSightTester.isPointOccluded(cacheFor(world).source, x, y, z);
     }
 
     @Override
@@ -167,6 +186,7 @@ public final class BukkitOcclusionCache implements WorldVisibilityService {
         ChunkMask mask = wc.chunks.get(chunkKey(x >> 4, z >> 4));
         if (mask != null) {
             mask.markSectionDirty(y >> 4);
+            mask.markSurfaceDirty();
         }
     }
 
@@ -237,3 +257,4 @@ public final class BukkitOcclusionCache implements WorldVisibilityService {
         }
     }
 }
+

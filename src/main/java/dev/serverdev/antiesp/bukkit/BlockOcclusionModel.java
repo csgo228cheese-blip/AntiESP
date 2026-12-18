@@ -1,6 +1,6 @@
 package dev.serverdev.antiesp.bukkit;
 
-import dev.serverdev.antiesp.core.VoxelBox;
+import dev.serverdev.vision.core.occlusion.VoxelBox;
 import org.bukkit.Material;
 import org.bukkit.block.Block;
 import org.bukkit.block.data.BlockData;
@@ -150,3 +150,4 @@ public final class BlockOcclusionModel {
         return SCRATCH.get();
     }
 }
+

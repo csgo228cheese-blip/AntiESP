@@ -1,5 +1,9 @@
 package dev.serverdev.antiesp.core;
 
+import dev.serverdev.vision.core.occlusion.OcclusionSource;
+import dev.serverdev.vision.core.occlusion.SectionMask;
+import dev.serverdev.vision.core.occlusion.VoxelBox;
+
 import java.util.HashMap;
 import java.util.Map;
 

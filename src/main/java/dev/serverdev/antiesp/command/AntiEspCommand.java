@@ -6,26 +6,26 @@ import dev.serverdev.antiesp.bukkit.ObserverSession;
 import dev.serverdev.antiesp.bukkit.VisibilityEngine;
 import dev.serverdev.antiesp.core.EntityGate;
 import dev.serverdev.antiesp.core.GateMode;
-import dev.serverdev.antiesp.core.OcclusionSource;
-import dev.serverdev.antiesp.core.RayCaster;
+import dev.serverdev.vision.core.occlusion.OcclusionSource;
+import dev.serverdev.vision.core.occlusion.RayCaster;
 import dev.serverdev.antiesp.text.Messages;
 import dev.serverdev.vision.api.AntiEspApi;
 import dev.serverdev.vision.api.WorldVisibilityService;
+import io.papermc.paper.command.brigadier.BasicCommand;
+import io.papermc.paper.command.brigadier.CommandSourceStack;
 import org.bukkit.Location;
-import org.bukkit.command.Command;
-import org.bukkit.command.CommandExecutor;
 import org.bukkit.command.CommandSender;
-import org.bukkit.command.TabCompleter;
 import org.bukkit.entity.Entity;
 import org.bukkit.entity.Player;
 
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.List;
 import java.util.Locale;
 import java.util.Random;
 
 /** /antiesp status|stats|reload|ray|bench|debug - parsing only; all text comes from messages.yml. */
-public final class AntiEspCommand implements CommandExecutor, TabCompleter {
+public final class AntiEspCommand implements BasicCommand {
     private final AntEspPlugin plugin;
     private final VisibilityEngine engine;
     private final BukkitOcclusionCache cache;
@@ -39,10 +39,11 @@ public final class AntiEspCommand implements CommandExecutor, TabCompleter {
     }
 
     @Override
-    public boolean onCommand(CommandSender sender, Command command, String label, String[] args) {
+    public void execute(CommandSourceStack source, String[] args) {
+        CommandSender sender = source.getSender();
         if (!sender.hasPermission("antiesp.admin")) {
             messages.send(sender, "no-permission");
-            return true;
+            return;
         }
         String sub = args.length == 0 ? "status" : args[0].toLowerCase(Locale.ROOT);
         switch (sub) {
@@ -57,7 +58,6 @@ public final class AntiEspCommand implements CommandExecutor, TabCompleter {
             case "debug" -> debug(sender, args);
             default -> messages.send(sender, "usage");
         }
-        return true;
     }
 
     private void status(CommandSender sender) {
@@ -70,7 +70,9 @@ public final class AntiEspCommand implements CommandExecutor, TabCompleter {
                 "nametag", cfg.nametagPolicy().name(),
                 "f5", String.valueOf(cfg.f5Enabled()),
                 "prediction", String.valueOf(cfg.predictEnabled()),
-                "targets", cfg.targetMode().name()));
+                "targets", cfg.targetMode().name(),
+                "surface", String.valueOf(cfg.surfaceKeepVisible()),
+                "surface-layers", String.valueOf(cfg.surfaceLayers())));
         int gates = 0, hidden = 0, stripped = 0;
         for (ObserverSession s : engine.sessions()) {
             gates += s.gates.size();
@@ -262,8 +264,8 @@ public final class AntiEspCommand implements CommandExecutor, TabCompleter {
     }
 
     @Override
-    public List<String> onTabComplete(CommandSender sender, Command command, String alias, String[] args) {
-        if (args.length == 1 && sender.hasPermission("antiesp.admin")) {
+    public Collection<String> suggest(CommandSourceStack source, String[] args) {
+        if (args.length == 1 && source.getSender().hasPermission("antiesp.admin")) {
             List<String> out = new ArrayList<>();
             for (String sub : List.of("status", "stats", "reload", "ray", "bench", "debug")) {
                 if (sub.startsWith(args[0].toLowerCase(Locale.ROOT))) out.add(sub);
@@ -272,5 +274,11 @@ public final class AntiEspCommand implements CommandExecutor, TabCompleter {
         }
         return List.of();
     }
+
+    @Override
+    public String permission() {
+        return "antiesp.admin";
+    }
 }
+
 
