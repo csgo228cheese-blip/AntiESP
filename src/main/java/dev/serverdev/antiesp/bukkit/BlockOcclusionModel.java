@@ -51,6 +51,15 @@ public final class BlockOcclusionModel {
     private BlockOcclusionModel() {
     }
 
+    /**
+     * Triggers the one-time class initialization (including Paper's legacy
+     * material mapping) during plugin startup instead of the first player's
+     * visibility evaluation on the server thread.
+     */
+    public static void warmup() {
+        quickClassify(Material.AIR);
+    }
+
     private static boolean computeSeeThrough(Material m, String n) {
         if (m.isAir()) return true;
         if (!m.isSolid()) return true; // plants, torches, signs, banners, redstone, rails, fire, portals, liquids, ...

@@ -43,6 +43,10 @@ public final class AntEspPlugin extends JavaPlugin {
         }
         saveDefaultConfig();
         config = AntiEspConfig.load(getConfig());
+        long warmStart = System.nanoTime();
+        dev.serverdev.antiesp.bukkit.BlockOcclusionModel.warmup();
+        getLogger().info("AntiESP occlusion model warmed up in "
+                + ((System.nanoTime() - warmStart) / 1_000_000) + " ms");
         cache = new BukkitOcclusionCache(config.sectionTtlTicks());
         engine = new VisibilityEngine(this, cache, config);
         cache.setTickSource(engine::currentTick);
