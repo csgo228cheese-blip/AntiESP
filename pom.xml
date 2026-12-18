@@ -54,7 +54,7 @@
         <dependency>
             <groupId>com.github.csgo228cheese-blip</groupId>
             <artifactId>anticore</artifactId>
-            <version>1.0.0</version>
+            <version>1.0.1</version>
             <scope>provided</scope>
         </dependency>
         <dependency>
@@ -130,3 +130,4 @@
         </plugins>
     </build>
 </project>
+
