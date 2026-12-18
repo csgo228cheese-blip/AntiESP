@@ -35,7 +35,7 @@ mvn test
 
 ## Install
 
-1. Put `packetevents-spigot-2.15.0.jar` and `AntiCore-1.0.1.jar` in `plugins/`.
+1. Put `packetevents-spigot-2.15.0.jar` and `AntiCore-1.0.2.jar` in `plugins/`.
 2. Put `antiesp-1.0.0.jar` in `plugins/`.
 3. Restart the server. The default `config.yml` is created on first start.
 
@@ -107,3 +107,4 @@ terrain, terrain policy and entities.
 ## License
 
 MIT — see `LICENSE`.
+
