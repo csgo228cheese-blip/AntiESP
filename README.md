@@ -18,6 +18,7 @@ AntiESP is the entity module of a server-side visibility stack:
 * [AntiFreecam](https://github.com/csgo228cheese-blip/AntiFreecam) — terrain and block visibility.
 * [AntiOre](https://github.com/csgo228cheese-blip/AntiOre) — visible-ore hiding.
 * [AntiBaritone](https://github.com/csgo228cheese-blip/AntiBaritone) — Baritone and pathfinding-automation detection (standalone; shares only PacketEvents).
+* [AntiHide](https://github.com/csgo228cheese-blip/AntiHide) - Client mod and translation-filter detection (standalone; shares only PacketEvents).
 
 ## Requirements
 
