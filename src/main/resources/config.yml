@@ -2,13 +2,23 @@
 # AntiESP - packet-level, voxel ray-traced entity visibility
 #
 # AntiESP owns ENTITIES only. Terrain/underground masking is provided by AntiFreecam and ore
-# hiding by AntiOre; the modules must not duplicate each other's work.
+# hiding by AntiXray; the modules must not duplicate each other's work.
 #
 # config-version is maintained by the plugin. Do not edit it manually.
 # Missing keys fall back to the defaults documented here, so old configs keep working.
 # --------------------------------------------------------------------------------------
 
 config-version: 2
+
+# Messages locale: en_EN (default) or ru_RU. Uses messages.yml / messages_ru_RU.yml.
+language: en_EN
+
+# Use the player's Minecraft locale: ru -> Russian, anything else -> English.
+# When false, the configured language is used for everyone.
+player-locale: true
+
+# Check the GitHub releases endpoint for a newer plugin version on startup.
+update-check: true
 
 enabled: true
 
@@ -19,7 +29,7 @@ performance:
   check-interval-ticks: 2
   # Global ray budget per evaluation pass. The engine round-robins observers when the budget
   # runs out, so worst-case latency stays bounded under extreme load. 12000 rays ~= 2-5 ms.
-  max-rays-per-tick: 12000
+  max-rays-per-tick: 1200
   # Anti-flicker safety valve: maximum VISIBLE transitions per observer per second.
   # Hide transitions are never rate-limited (security first).
   max-reveals-per-second-per-observer: 40
@@ -32,9 +42,10 @@ visibility:
   max-distance: 64.0
   # Entities closer than this are always visible (prevents point-blank pop-in).
   min-distance: 0.5
-  # Consecutive blocked evaluations before a visible entity is hidden. 1 = immediate (no leak
-  # window); increase to 2 only if your players see flicker through thin geometry.
-  hide-after-blocked-checks: 1
+  # Consecutive blocked evaluations before a visible entity is hidden. 2 = one extra
+  # evaluation (0.1 s at the default interval) and stops most flicker through thin geometry.
+  # Set to 1 only if your server needs the absolute minimum leak window.
+  hide-after-blocked-checks: 2
   # Consecutive visible evaluations before a hidden entity is shown. Keep at 1 for responsiveness;
   # prediction already prevents one-tick pop-in.
   show-after-visible-checks: 1
@@ -47,12 +58,28 @@ visibility:
     enabled: true
     distance: 2.0                 # when the observer's eye is inside lava
 
+# Per-world overrides. Missing keys inherit the global values above.
+# Works with Multiverse-Core world names (the name shown by /mv list); unknown worlds
+# use the global settings. A bare `worlds.world_nether: false` also disables the world.
+worlds:
+  world:
+    enabled: true
+    max-distance: 64.0
+    through-walls: NAKED
+    nametag-gate: true
+  world_nether:
+    enabled: true
+  world_the_end:
+    enabled: true
+
 surface:
   # Non-player entities inside the top layers of their terrain column (standing on the surface
-  # or within `layers` blocks of the column's highest non-air block) are never hidden by the
+  # or within `layers` blocks of the column's highest landscape block) are never hidden by the
   # ray-tracing step, mirroring AntiFreecam keeping the top surface layers real. Player targets
   # are NOT shortened by this shortcut: they follow the nametag gate in `players`.
-  keep-visible: true
+  # Water, leaves and logs are not landscape, so an ocean or a tree canopy no longer hides the
+  # ground (and the mobs standing on it).
+  keep-visible: false
   # Band height in blocks, matching AntiFreecam's surface-layers (5 = surface, surface-1..surface-4).
   # 0 disables the surface exemption while leaving keep-visible on.
   layers: 5
@@ -111,11 +138,11 @@ players:
   through-walls: NAKED
 
 mobs:
-  # Normal mobs (non-player LivingEntity mobs) are hidden in every case while they are not
-  # in the surface band, even if the observer has a clear line of sight to them. Glowing mobs
-  # are exempt; surface mobs are visible. Set to false to fall back to ray-traced line of sight
-  # for mobs below the surface (the previous behaviour).
-  always-hide-below-surface: true
+  # Deprecated and non-functional: mobs are always decided by line of sight (plus the surface
+  # shortcut above). The old "hide below the surface even with clear LOS" behaviour made aimed-at
+  # mobs disappear and un-hittable, so it was removed. The key is still parsed for config
+  # compatibility and has no effect.
+  always-hide-below-surface: false
 
 nametag:
   # Vanilla renders player (and named mob) nametags through walls unless the target is sneaking or
@@ -139,10 +166,10 @@ leaks:
 cache:
   # Safety refresh for block changes that fire no Bukkit event (WorldEdit/FAWE, console/RCON
   # commands, command blocks, custom generators). Sections actually traversed by rays are rebuilt
-  # at most once per TTL, so the cost is amortised and bounded. 40 ticks = 2 s by default.
-  # Set to 0 to rely purely on event-driven invalidation (then RCON/WorldEdit edits may stay
-  # stale until the chunk is reloaded).
-  section-ttl-ticks: 40
+  # at most once per TTL. 0 (default) relies on event-driven invalidation and the vanilla command
+  # interception, which avoids rebuilding every cached section every two seconds.
+  # Raise this only if a world editor bypasses both event and command hooks.
+  section-ttl-ticks: 0
 
 access:
   bypass-permission: antiesp.bypass

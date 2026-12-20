@@ -1,13 +1,16 @@
 package dev.serverdev.antiesp.config;
 
+import org.bukkit.configuration.ConfigurationSection;
 import org.bukkit.configuration.file.FileConfiguration;
 import org.bukkit.entity.EntityType;
 
 import java.util.Collections;
 import java.util.EnumSet;
+import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 
 /**
@@ -29,6 +32,7 @@ public record AntiEspConfig(
         Surface surface,
         Cache cache,
         Access access,
+        Map<String, WorldOptions> worlds,
         Diagnostics diagnostics) {
 
     public enum ObserverSpectatorPolicy { BYPASS, HIDE }
@@ -142,6 +146,21 @@ public record AntiEspConfig(
         }
     }
 
+    /**
+     * Per-world override. Missing keys inherit the global value; an unknown world uses
+     * {@link WorldOptions#DEFAULT}.
+     */
+    public record WorldOptions(boolean enabled, double maxDistance, PlayerThroughWalls throughWalls,
+                               boolean mobsAlwaysHideBelowSurface, boolean nametagGate) {
+        public static final WorldOptions DEFAULT = new WorldOptions(true, 64.0,
+                PlayerThroughWalls.NAKED, true, true);
+
+        public WorldOptions {
+            maxDistance = clampDouble(maxDistance, 8.0, 512.0);
+            throughWalls = throughWalls == null ? PlayerThroughWalls.NAKED : throughWalls;
+        }
+    }
+
     public record Access(String bypassPermission) {
         public Access {
             bypassPermission = bypassPermission == null || bypassPermission.isBlank() ? "antiesp.bypass" : bypassPermission;
@@ -154,12 +173,12 @@ public record AntiEspConfig(
     public static AntiEspConfig load(FileConfiguration c) {
         Performance performance = new Performance(
                 c.getInt("performance.check-interval-ticks", 2),
-                c.getInt("performance.max-rays-per-tick", 12000),
+                c.getInt("performance.max-rays-per-tick", 1200),
                 c.getInt("performance.max-reveals-per-second-per-observer", 40));
         Visibility visibility = new Visibility(
                 c.getDouble("visibility.max-distance", 64.0),
                 c.getDouble("visibility.min-distance", 0.5),
-                c.getInt("visibility.hide-after-blocked-checks", 1),
+                c.getInt("visibility.hide-after-blocked-checks", 2),
                 c.getInt("visibility.show-after-visible-checks", 1),
                 lowerSet(c.getStringList("visibility.disabled-worlds")),
                 enumOf(ObserverSpectatorPolicy.class, c.getString("visibility.observer-spectator", "BYPASS"), ObserverSpectatorPolicy.BYPASS),
@@ -187,7 +206,7 @@ public record AntiEspConfig(
                 c.getDouble("players.sneaking-nametag-radius", 32.0),
                 enumOf(PlayerThroughWalls.class, c.getString("players.through-walls", "NAKED"),
                         PlayerThroughWalls.NAKED));
-        Mobs mobs = new Mobs(c.getBoolean("mobs.always-hide-below-surface", true));
+        Mobs mobs = new Mobs(c.getBoolean("mobs.always-hide-below-surface", false));
         Nametag nametag = new Nametag(enumOf(NametagPolicy.class,
                 c.getString("nametag.behind-walls", "HIDE"), NametagPolicy.HIDE));
         Leaks leaks = new Leaks(
@@ -202,14 +221,42 @@ public record AntiEspConfig(
                 c.getBoolean("leaks.block-break-animation", true),
                 c.getBoolean("leaks.damage-event-sources", true));
         Surface surface = new Surface(
-                c.getBoolean("surface.keep-visible", true),
+                c.getBoolean("surface.keep-visible", false),
                 c.getInt("surface.layers", 5));
-        Cache cache = new Cache(c.getInt("cache.section-ttl-ticks", 40));
+        Cache cache = new Cache(c.getInt("cache.section-ttl-ticks", 0));
         Access access = new Access(c.getString("access.bypass-permission", "antiesp.bypass"));
+        Map<String, WorldOptions> worlds = loadWorlds(c, players, mobs, visibility);
         Diagnostics diagnostics = new Diagnostics(c.getBoolean("diagnostics.debug-log", false));
         int configVersion = c.getInt("config-version", 2);
         return new AntiEspConfig(configVersion, c.getBoolean("enabled", true), performance, visibility, thirdPerson,
-                prediction, targets, players, mobs, nametag, leaks, surface, cache, access, diagnostics);
+                prediction, targets, players, mobs, nametag, leaks, surface, cache, access, worlds, diagnostics);
+    }
+
+    private static Map<String, WorldOptions> loadWorlds(FileConfiguration c, Players players, Mobs mobs,
+                                                         Visibility visibility) {
+        ConfigurationSection section = c.getConfigurationSection("worlds");
+        if (section == null) {
+            return Map.of();
+        }
+        Map<String, WorldOptions> worlds = new HashMap<>();
+        for (String name : section.getKeys(false)) {
+            ConfigurationSection world = section.getConfigurationSection(name);
+            String key = name.toLowerCase(Locale.ROOT);
+            if (world == null) {
+                boolean enabled = section.getBoolean(name, true);
+                worlds.put(key, new WorldOptions(enabled, visibility.maxDistance(), players.throughWalls(),
+                        mobs.alwaysHideBelowSurface(), players.nametagGate()));
+                continue;
+            }
+            worlds.put(key, new WorldOptions(
+                    world.getBoolean("enabled", true),
+                    world.getDouble("max-distance", visibility.maxDistance()),
+                    enumOf(PlayerThroughWalls.class, world.getString("through-walls", players.throughWalls().name()),
+                            players.throughWalls()),
+                    world.getBoolean("mobs-always-hide-below-surface", mobs.alwaysHideBelowSurface()),
+                    world.getBoolean("nametag-gate", players.nametagGate())));
+        }
+        return Map.copyOf(worlds);
     }
 
     // ---- flat accessors keep the hot path free of nested-record navigation noise ----
@@ -397,8 +444,40 @@ public record AntiEspConfig(
     // The engine historically reads fields directly; records expose accessors with the same names
     // (enabled(), performance(), ...) so those call sites keep working unchanged.
 
+    public WorldOptions worldOptions(String name) {
+        if (name == null) {
+            return new WorldOptions(true, visibility.maxDistance(), players.throughWalls(),
+                    mobs.alwaysHideBelowSurface(), players.nametagGate());
+        }
+        WorldOptions override = worlds.get(name.toLowerCase(Locale.ROOT));
+        if (override != null) {
+            return override;
+        }
+        return new WorldOptions(true, visibility.maxDistance(), players.throughWalls(),
+                mobs.alwaysHideBelowSurface(), players.nametagGate());
+    }
+
+    public double maxDistance(String worldName) {
+        return worldOptions(worldName).maxDistance();
+    }
+
+    public PlayerThroughWalls playerThroughWalls(String worldName) {
+        return worldOptions(worldName).throughWalls();
+    }
+
+    public boolean mobsAlwaysHideBelowSurface(String worldName) {
+        return worldOptions(worldName).mobsAlwaysHideBelowSurface();
+    }
+
+    public boolean playerNametagGate(String worldName) {
+        return worldOptions(worldName).nametagGate();
+    }
+
     public boolean isWorldDisabled(String name) {
-        return name != null && visibility.disabledWorlds().contains(name.toLowerCase(Locale.ROOT));
+        if (name == null) return false;
+        if (visibility.disabledWorlds().contains(name.toLowerCase(Locale.ROOT))) return true;
+        WorldOptions override = worlds.get(name.toLowerCase(Locale.ROOT));
+        return override != null && !override.enabled();
     }
 
     public boolean isTypeManaged(EntityType type) {

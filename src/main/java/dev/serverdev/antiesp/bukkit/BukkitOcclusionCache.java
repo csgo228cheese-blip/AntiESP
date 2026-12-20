@@ -48,6 +48,8 @@ public final class BukkitOcclusionCache implements WorldVisibilityService {
     private final Map<UUID, WorldCache> worlds = new HashMap<>();
     private volatile long ttlTicks;
     private LongSupplier tickSource = () -> 0L;
+    private int sectionBuildBudget = Integer.MAX_VALUE;
+    private boolean budgetExceeded;
 
     // diagnostics
     private long sectionBuilds;
@@ -64,6 +66,33 @@ public final class BukkitOcclusionCache implements WorldVisibilityService {
 
     public void setTtlTicks(long ttlTicks) {
         this.ttlTicks = ttlTicks;
+    }
+
+    /** Limits how many new 16^3 occlusion sections one evaluation pass may build. */
+    void beginPass(int maxSections) {
+        sectionBuildBudget = Math.max(1, maxSections);
+        budgetExceeded = false;
+    }
+
+    void endPass() {
+        sectionBuildBudget = Integer.MAX_VALUE;
+        budgetExceeded = false;
+    }
+
+    boolean canBuildSection() {
+        if (sectionBuildBudget > 0) {
+            sectionBuildBudget--;
+            return true;
+        }
+        budgetExceeded = true;
+        return false;
+    }
+
+    /** True when a section build was refused during the current pass; resets the flag. */
+    boolean consumeBudgetExceeded() {
+        boolean value = budgetExceeded;
+        budgetExceeded = false;
+        return value;
     }
 
     /** Drops all cached occlusion data of the world (version is bumped so consumers refresh). */
@@ -185,8 +214,7 @@ public final class BukkitOcclusionCache implements WorldVisibilityService {
         wc.version++;
         ChunkMask mask = wc.chunks.get(chunkKey(x >> 4, z >> 4));
         if (mask != null) {
-            mask.markSectionDirty(y >> 4);
-            mask.markSurfaceDirty();
+            mask.invalidateBlock(x, y, z);
         }
     }
 
@@ -229,10 +257,10 @@ public final class BukkitOcclusionCache implements WorldVisibilityService {
     public void evictIdleChunks(long olderThanTick) {
         for (WorldCache wc : worlds.values()) {
             if (wc.chunks.isEmpty()) continue;
-            final long[] toRemove = new long[16];
+            final long[] toRemove = new long[wc.chunks.size()];
             final int[] count = {0};
             wc.chunks.forEach((key, mask) -> {
-                if (mask.lastUsedTick < olderThanTick && count[0] < toRemove.length) {
+                if (mask.lastUsedTick < olderThanTick) {
                     toRemove[count[0]++] = key;
                 }
             });

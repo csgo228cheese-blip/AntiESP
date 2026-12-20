@@ -3,9 +3,17 @@
 prefix: "<dark_gray>[<aqua>AntiESP</aqua>]</dark_gray> "
 
 no-permission: "<red>You don't have permission to use this command."
-usage: "<yellow>Usage: <white>/antiesp <subcommand></white> <gray>(status, stats, reload, ray, bench, debug)</gray>"
+usage: "<yellow>Usage: <white>/antiesp <subcommand></white> <gray>(status, stats, reload, ray, bench, debug, help)</gray>"
+help:
+  - "<gray>AntiESP commands:</gray>"
+  - "<white>/antiesp status</white> <dark_gray>-</dark_gray> settings, sessions and gate counts"
+  - "<white>/antiesp stats</white> <dark_gray>-</dark_gray> diagnostics and cache counters"
+  - "<white>/antiesp debug [player]</white> <dark_gray>-</dark_gray> inspect sessions and gates"
+  - "<white>/antiesp ray <x0> <y0> <z0> <x1> <y1> <z1></white> <dark_gray>-</dark_gray> trace a line of sight"
+  - "<white>/antiesp bench [rays|build]</white> <dark_gray>-</dark_gray> ray tracer / section benchmark"
+  - "<white>/antiesp reload</white> <dark_gray>-</dark_gray> reload config and messages"
 
-status.header: "<gray>AntiESP <white>1.1.0</white> - entity visibility module</gray>"
+status.header: "<gray>AntiESP <white>1.3.0</white> - entity visibility module</gray>"
 status.settings: "<gray>enabled=<white><enabled></white> interval=<white><interval></white>t max-distance=<white><distance></white> nametag=<white><nametag></white> f5=<white><f5></white> prediction=<white><prediction></white> targets=<white><targets></white> surface=<white><surface></white> surface-layers=<white><surface-layers></white> players=<white><players></white> through-walls=<white><through-walls></white> mobs-below-surface=<white><mobs-below></white></gray>"
 status.counts: "<gray>observers=<white><observers></white> gates=<white><gates></white> hidden=<white><hidden></white> stripped=<white><stripped></white> cached-chunks=<white><chunks></white></gray>"
 status.diagnostics: "<dark_gray><diagnostics></dark_gray>"

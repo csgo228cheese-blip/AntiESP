@@ -25,8 +25,10 @@ class AntiEspConfigTest {
         assertTrue(cfg.playerNametagGate());
         assertEquals(64.0, cfg.playerNametagRadius());
         assertEquals(32.0, cfg.playerSneakingRadius());
-        assertTrue(cfg.mobsAlwaysHideBelowSurface());
+        assertFalse(cfg.mobsAlwaysHideBelowSurface());
         assertTrue(cfg.glowingThroughWalls());
+        assertEquals(2, cfg.hideAfterChecks());
+        assertEquals(0L, cfg.sectionTtlTicks());
     }
 
     @Test

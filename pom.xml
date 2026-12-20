@@ -6,7 +6,7 @@
 
     <groupId>dev.serverdev</groupId>
     <artifactId>antiesp</artifactId>
-    <version>1.1.0</version>
+    <version>1.3.0</version>
     <packaging>jar</packaging>
     <name>AntiESP</name>
     <description>Packet-level, voxel ray-traced entity visibility plugin for Paper 1.21.11</description>
@@ -14,8 +14,8 @@
     <properties>
         <maven.compiler.release>21</maven.compiler.release>
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
-        <paper.version>1.21.11-R0.1-SNAPSHOT</paper.version>
-        <packetevents.version>2.15.0</packetevents.version>
+        <paper.version>1.21-R0.1-20240810.100446-132</paper.version>
+        <packetevents.version>2.15.1</packetevents.version>
         <junit.version>5.11.4</junit.version>
     </properties>
 
@@ -54,7 +54,7 @@
         <dependency>
             <groupId>com.github.csgo228cheese-blip</groupId>
             <artifactId>anticore</artifactId>
-            <version>1.1.0</version>
+            <version>1.3.0</version>
             <scope>provided</scope>
         </dependency>
         <dependency>

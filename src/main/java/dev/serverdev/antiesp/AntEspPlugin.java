@@ -82,6 +82,7 @@ public final class AntEspPlugin extends JavaPlugin {
         getLogger().info("AntiESP enabled in " + ((System.nanoTime() - start) / 1_000_000) + " ms"
                 + " (interval=" + config.checkIntervalTicks() + "t, max-distance=" + config.maxDistance()
                 + ", nametag-policy=" + config.nametagPolicy() + ", engine=" + WorldVisibilityService.ENGINE_ID + ")");
+        dev.serverdev.vision.anticore.diag.UpdateChecker.check(this, "csgo228cheese-blip/AntiESP");
     }
 
     @Override

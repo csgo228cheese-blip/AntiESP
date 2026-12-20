@@ -41,23 +41,39 @@ public final class AntiEspCommand implements BasicCommand {
     @Override
     public void execute(CommandSourceStack source, String[] args) {
         CommandSender sender = source.getSender();
-        if (!sender.hasPermission("antiesp.admin")) {
-            messages.send(sender, "no-permission");
-            return;
-        }
-        String sub = args.length == 0 ? "status" : args[0].toLowerCase(Locale.ROOT);
+        String sub = args.length == 0 ? "help" : args[0].toLowerCase(Locale.ROOT);
         switch (sub) {
-            case "status" -> status(sender);
-            case "stats" -> stats(sender);
+            case "help" -> {
+                if (allowed(sender, "antiesp.command.help")) messages.sendList(sender, "help");
+            }
+            case "status" -> {
+                if (allowed(sender, "antiesp.command.status")) status(sender);
+            }
+            case "stats" -> {
+                if (allowed(sender, "antiesp.command.stats")) stats(sender);
+            }
             case "reload" -> {
+                if (!allowed(sender, "antiesp.command.reload")) return;
                 plugin.reloadEngine();
                 messages.send(sender, "reload.done", messages.placeholders("engine", WorldVisibilityService.ENGINE_ID));
             }
-            case "ray" -> ray(sender, args);
-            case "bench" -> bench(sender, args);
-            case "debug" -> debug(sender, args);
+            case "ray" -> {
+                if (allowed(sender, "antiesp.command.ray")) ray(sender, args);
+            }
+            case "bench" -> {
+                if (allowed(sender, "antiesp.command.bench")) bench(sender, args);
+            }
+            case "debug" -> {
+                if (allowed(sender, "antiesp.command.debug")) debug(sender, args);
+            }
             default -> messages.send(sender, "usage");
         }
+    }
+
+    private boolean allowed(CommandSender sender, String node) {
+        if (sender.hasPermission(node)) return true;
+        messages.send(sender, "no-permission");
+        return false;
     }
 
     private void status(CommandSender sender) {
@@ -75,7 +91,7 @@ public final class AntiEspCommand implements BasicCommand {
                 "surface-layers", String.valueOf(cfg.surfaceLayers()),
                 "players", cfg.playerNametagGate() ? cfg.playerNametagRadius() + "/" + cfg.playerSneakingRadius() : "off",
                 "through-walls", cfg.playerThroughWalls().name(),
-                "mobs-below", cfg.mobsAlwaysHideBelowSurface() ? "HIDE" : "LOS"));
+                "mobs-below", "LOS"));
         int gates = 0, hidden = 0, stripped = 0;
         for (ObserverSession s : engine.sessions()) {
             gates += s.gates.size();
@@ -268,10 +284,13 @@ public final class AntiEspCommand implements BasicCommand {
 
     @Override
     public Collection<String> suggest(CommandSourceStack source, String[] args) {
-        if (args.length == 1 && source.getSender().hasPermission("antiesp.admin")) {
+        if (args.length <= 1) {
+            String prefix = args.length == 0 ? "" : args[0].toLowerCase(Locale.ROOT);
             List<String> out = new ArrayList<>();
-            for (String sub : List.of("status", "stats", "reload", "ray", "bench", "debug")) {
-                if (sub.startsWith(args[0].toLowerCase(Locale.ROOT))) out.add(sub);
+            for (String sub : List.of("help", "status", "stats", "reload", "ray", "bench", "debug")) {
+                if (sub.startsWith(prefix) && source.getSender().hasPermission("antiesp.command." + sub)) {
+                    out.add(sub);
+                }
             }
             return out;
         }
@@ -280,7 +299,7 @@ public final class AntiEspCommand implements BasicCommand {
 
     @Override
     public String permission() {
-        return "antiesp.admin";
+        return null;
     }
 }
 

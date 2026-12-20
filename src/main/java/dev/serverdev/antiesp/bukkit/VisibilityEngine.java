@@ -233,22 +233,28 @@ public final class VisibilityEngine implements AntiEspApi {
     }
 
     private void drainUnknownSpawns(AntiEspConfig cfg) {
-        for (ObserverSession s : sessions.values()) {
-            if (s.unknownSpawns.isEmpty()) continue;
-            Integer id;
-            while ((id = s.unknownSpawns.poll()) != null) {
-                EntityGate gate = s.gates.get(id);
-                if (gate == null) continue;
-                if (gate.entity != null) continue;
-                Entity e = SpigotConversionUtil.getEntityById(s.player.getWorld(), id);
-                if (e == null) continue;
-                bindGate(s, gate, e);
-                gate.hasLastEval = false;
-                refreshSession(s, cfg);
-                if (s.passthrough) continue;
-                int[] budget = {cfg.maxRaysPerTick()};
-                evaluateGate(s, gate, e, cfg, budget, false);
+        cache.beginPass(1);
+        try {
+            for (ObserverSession s : sessions.values()) {
+                if (s.unknownSpawns.isEmpty()) continue;
+                Integer id;
+                while ((id = s.unknownSpawns.poll()) != null) {
+                    EntityGate gate = s.gates.get(id);
+                    if (gate == null) continue;
+                    if (gate.entity != null) continue;
+                    Entity e = SpigotConversionUtil.getEntityById(s.player.getWorld(), id);
+                    if (e == null) continue;
+                    bindGate(s, gate, e);
+                    gate.hasLastEval = false;
+                    refreshSession(s, cfg);
+                    if (s.passthrough) continue;
+                    int[] budget = {cfg.maxRaysPerTick()};
+                    evaluateGate(s, gate, e, cfg, budget, false);
+                    if (budget[0] <= 0) break;
+                }
             }
+        } finally {
+            cache.endPass();
         }
     }
 
@@ -280,20 +286,26 @@ public final class VisibilityEngine implements AntiEspApi {
         if (!cfg.isTypeManaged(entity.getType())) return;
         World world = entity.getWorld();
         if (cfg.isWorldDisabled(world.getName())) return;
-        double r = maxScanRadius(cfg);
+        double r = maxScanRadius(cfg, world.getName());
         double rSq = r * r;
         int[] budget = {Math.max(128, cfg.maxRaysPerTick() / 4)};
-        for (ObserverSession s : sessions.values()) {
-            if (s.passthrough) continue;
-            if (s.world == null || !s.worldId.equals(world.getUID())) continue;
-            if (s.player == entity) continue;
-            double dx = entity.getX() - s.x, dy = entity.getY() - s.eyeY, dz = entity.getZ() - s.z;
-            if (dx * dx + dy * dy + dz * dz > rSq) continue;
-            if (s.gates.containsKey(entity.getEntityId())) continue;
-            EntityGate gate = createGate(s, entity, false, false);
-            refreshSession(s, cfg);
-            if (s.passthrough) return;
-            evaluateGate(s, gate, entity, cfg, budget, false);
+        cache.beginPass(1);
+        try {
+            for (ObserverSession s : sessions.values()) {
+                if (s.passthrough) continue;
+                if (s.world == null || !s.worldId.equals(world.getUID())) continue;
+                if (s.player == entity) continue;
+                double dx = entity.getX() - s.x, dy = entity.getY() - s.eyeY, dz = entity.getZ() - s.z;
+                if (dx * dx + dy * dy + dz * dz > rSq) continue;
+                if (s.gates.containsKey(entity.getEntityId())) continue;
+                EntityGate gate = createGate(s, entity, false, false);
+                refreshSession(s, cfg);
+                if (s.passthrough) return;
+                evaluateGate(s, gate, entity, cfg, budget, false);
+                if (budget[0] <= 0) break;
+            }
+        } finally {
+            cache.endPass();
         }
     }
 
@@ -370,6 +382,46 @@ public final class VisibilityEngine implements AntiEspApi {
 
     /** Marks gates near a single changed block dirty (runs at the start of evaluateAll). */
     private void processDirtyBlocks() {
+        if (dirtyQueue.size() > 16) {
+            // A fill/explosion produced many edits in one tick. Group them by
+            // world and mark gates once against the bounding box instead of
+            // paying dirtyBlocks x gates entity lookups.
+            java.util.Map<UUID, int[]> boxes = new HashMap<>();
+            DirtyBlock d;
+            while ((d = dirtyQueue.poll()) != null) {
+                int[] box = boxes.get(d.worldId);
+                if (box == null) {
+                    boxes.put(d.worldId, new int[]{d.x, d.y, d.z, d.x, d.y, d.z});
+                } else {
+                    if (d.x < box[0]) box[0] = d.x;
+                    if (d.y < box[1]) box[1] = d.y;
+                    if (d.z < box[2]) box[2] = d.z;
+                    if (d.x > box[3]) box[3] = d.x;
+                    if (d.y > box[4]) box[4] = d.y;
+                    if (d.z > box[5]) box[5] = d.z;
+                }
+            }
+            int radius = DIRTY_RADIUS + 16;
+            for (ObserverSession s : sessions.values()) {
+                if (s.passthrough || s.world == null) continue;
+                int[] box = boxes.get(s.worldId);
+                if (box == null) continue;
+                if (s.x < box[0] - radius || s.x > box[3] + radius
+                        || s.z < box[2] - radius || s.z > box[5] + radius
+                        || s.eyeY < box[1] - radius || s.eyeY > box[4] + radius) {
+                    continue;
+                }
+                for (EntityGate g : s.gates.values()) {
+                    if (!(g.entity instanceof Entity e)) continue;
+                    if (e.getX() >= box[0] - radius && e.getX() <= box[3] + radius
+                            && e.getY() >= box[1] - radius && e.getY() <= box[4] + radius
+                            && e.getZ() >= box[2] - radius && e.getZ() <= box[5] + radius) {
+                        g.hasLastEval = false;
+                    }
+                }
+            }
+            return;
+        }
         while (!dirtyQueue.isEmpty()) {
             DirtyBlock d = dirtyQueue.poll();
             for (ObserverSession s : sessions.values()) {
@@ -387,9 +439,9 @@ public final class VisibilityEngine implements AntiEspApi {
 
     // ------------------------------------------------------------------ evaluation
 
-    private double maxScanRadius(AntiEspConfig cfg) {
-        double base = cfg.maxDistance();
-        if (cfg.playerNametagGate()) {
+    private double maxScanRadius(AntiEspConfig cfg, String worldName) {
+        double base = cfg.maxDistance(worldName);
+        if (cfg.playerNametagGate(worldName)) {
             base = Math.max(base, cfg.playerNametagRadius());
         }
         return base + (cfg.f5Enabled() ? cfg.f5Distance() : 0.0) + 2.5;
@@ -463,7 +515,7 @@ public final class VisibilityEngine implements AntiEspApi {
     private void reconcileObserver(ObserverSession s, AntiEspConfig cfg) {
         s.clearGates();
         World w = s.world;
-        double r = maxScanRadius(cfg);
+        double r = maxScanRadius(cfg, s.worldName);
         double rSq = r * r;
         for (Entity e : w.getEntities()) {
             if (e == s.player) continue;
@@ -515,13 +567,19 @@ public final class VisibilityEngine implements AntiEspApi {
         int[] budget = {cfg.maxRaysPerTick()};
         for (EntityGate g : s.gates.values()) g.hasLastEval = false;
         s.dirtyAll = false;
-        evaluateObserver(s, grid, cfg, budget, tick);
+        cache.beginPass(2);
+        try {
+            evaluateObserver(s, grid, cfg, budget, tick);
+        } finally {
+            cache.endPass();
+        }
         publishHiddenBoxes(s);
     }
 
     private void evaluateAll(AntiEspConfig cfg) {
         long startNs = System.nanoTime();
         if (!dirtyQueue.isEmpty()) processDirtyBlocks();
+        long afterDirtyNs = System.nanoTime();
 
         Object[] arr = sessions.values().toArray();
         if (arr.length == 0) return;
@@ -532,8 +590,8 @@ public final class VisibilityEngine implements AntiEspApi {
         // invalidate nothing. Re-evaluate every gate once per cache TTL so the underlying section
         // rebuild picks such edits up; without a movement or event trigger a stationary pair would
         // otherwise keep a stale occlusion decision forever.
-        long revalidate = cfg.sectionTtlTicks() > 0 ? cfg.sectionTtlTicks() : 100;
-        if (now - lastRevalidateTick >= revalidate) {
+        long ttl = cfg.sectionTtlTicks();
+        if (ttl > 0 && now - lastRevalidateTick >= ttl) {
             lastRevalidateTick = now;
             for (Object o : arr) {
                 ObserverSession s = (ObserverSession) o;
@@ -545,31 +603,49 @@ public final class VisibilityEngine implements AntiEspApi {
         // rotate start position for fairness when the ray budget is exhausted
         int start = (int) (evalCursor++ % arr.length);
         int[] budget = {cfg.maxRaysPerTick()};
-        for (int i = 0; i < arr.length; i++) {
-            ObserverSession s = (ObserverSession) arr[(start + i) % arr.length];
-            if (s.passthrough && !isPotentiallyManaged(s, cfg)) continue;
-            refreshSession(s, cfg);
-            if (s.passthrough) continue;
-            World world = s.world;
-            WorldGrid grid = grids.get(s.worldId);
-            if (grid == null) {
-                grid = buildGrid(world);
-                grids.put(s.worldId, grid);
+        long gridNanos = 0;
+        long evalNanos = 0;
+        cache.beginPass(2);
+        try {
+            for (int i = 0; i < arr.length; i++) {
+                ObserverSession s = (ObserverSession) arr[(start + i) % arr.length];
+                if (s.passthrough && !isPotentiallyManaged(s, cfg)) continue;
+                refreshSession(s, cfg);
+                if (s.passthrough) continue;
+                World world = s.world;
+                WorldGrid grid = grids.get(s.worldId);
+                if (grid == null) {
+                    long t = System.nanoTime();
+                    grid = buildGrid(world);
+                    gridNanos += System.nanoTime() - t;
+                    grids.put(s.worldId, grid);
+                }
+                if (s.dirtyAll) {
+                    for (EntityGate g : s.gates.values()) g.hasLastEval = false;
+                    s.dirtyAll = false;
+                }
+                long t = System.nanoTime();
+                evaluateObserver(s, grid, cfg, budget, now);
+                evalNanos += System.nanoTime() - t;
+                publishHiddenBoxes(s);
+                if (budget[0] <= 0) {
+                    s.blockedByBudget++;
+                }
             }
-            if (s.dirtyAll) {
-                for (EntityGate g : s.gates.values()) g.hasLastEval = false;
-                s.dirtyAll = false;
-            }
-            evaluateObserver(s, grid, cfg, budget, now);
-            publishHiddenBoxes(s);
-            if (budget[0] <= 0) {
-                s.blockedByBudget++;
-            }
+        } finally {
+            cache.endPass();
         }
         long elapsed = System.nanoTime() - startNs;
         statEvalNanos += elapsed;
         statEvalPasses++;
         if (elapsed > statEvalMaxNanos) statEvalMaxNanos = elapsed;
+        if (elapsed > 30_000_000L && cfg.debugLog()) {
+            plugin.getLogger().info("[debug] slow eval: total=" + (elapsed / 1_000_000) + "ms dirty="
+                    + ((afterDirtyNs - startNs) / 1_000_000) + "ms grid=" + (gridNanos / 1_000_000)
+                    + "ms eval=" + (evalNanos / 1_000_000) + "ms sessions=" + arr.length
+                    + " grids=" + grids.size() + " gates=" + sessions.values().stream()
+                    .mapToInt(s -> s.gates.size()).sum());
+        }
     }
 
     private boolean isPotentiallyManaged(ObserverSession s, AntiEspConfig cfg) {
@@ -592,7 +668,7 @@ public final class VisibilityEngine implements AntiEspApi {
 
     private void evaluateObserver(ObserverSession s, WorldGrid grid, AntiEspConfig cfg, int[] budget, long now) {
         s.raysSpent = 0;
-        double r = maxScanRadius(cfg);
+        double r = maxScanRadius(cfg, s.worldName);
         double rSq = r * r;
         int minCx = Math.floorDiv((int) Math.floor(s.x - r), GRID_SIZE);
         int maxCx = Math.floorDiv((int) Math.floor(s.x + r), GRID_SIZE);
@@ -699,6 +775,7 @@ public final class VisibilityEngine implements AntiEspApi {
         double ex = s.x, ey = s.eyeY, ez = s.z;
 
         boolean changed = !gate.hasLastEval
+                || gate.machine.blockedStreak() > 0 || gate.machine.visibleStreak() > 0
                 || Math.abs(ex - gate.lastObsX) > 0.02 || Math.abs(ey - gate.lastObsY) > 0.02 || Math.abs(ez - gate.lastObsZ) > 0.02
                 || (cfg.f5Enabled() && (Math.abs(s.yaw - gate.lastObsYaw) > 0.25 || Math.abs(s.pitch - gate.lastObsPitch) > 0.25))
                 || Math.abs(tx - gate.lastTgtX) > 0.02 || Math.abs(ty - gate.lastTgtY) > 0.02 || Math.abs(tz - gate.lastTgtZ) > 0.02
@@ -719,7 +796,7 @@ public final class VisibilityEngine implements AntiEspApi {
 
         updateGateVelocity(gate, e, now);
         OcclusionSource source = cache.source(s.world);
-        double maxR = Math.max(cfg.maxDistance(), cfg.playerNametagGate() ? cfg.playerNametagRadius() : 0.0)
+        double maxR = Math.max(cfg.maxDistance(s.worldName), cfg.playerNametagGate(s.worldName) ? cfg.playerNametagRadius() : 0.0)
                 + (cfg.f5Enabled() ? cfg.f5Distance() : 0.0);
         double qx = clampD(ex, minX, maxX), qy = clampD(ey, minY, maxY), qz = clampD(ez, minZ, maxZ);
         double distSq = sq(ex - qx) + sq(ey - qy) + sq(ez - qz);
@@ -728,7 +805,6 @@ public final class VisibilityEngine implements AntiEspApi {
         boolean lava = cfg.lavaFogEnabled() && s.eyeInLava && distSq > cfg.lavaFogDistance() * cfg.lavaFogDistance();
 
         boolean playerTarget = e instanceof Player;
-        boolean mobTarget = !playerTarget && e instanceof Mob;
         boolean glowing = isGlowing(e);
         // Glowing entities are exempt from AntiESP hiding for as long as the effect lasts:
         // the glow outline is visible through walls for every player anyway.
@@ -766,7 +842,7 @@ public final class VisibilityEngine implements AntiEspApi {
         boolean playerOutOfRange = false;
         if (playerTarget && !glowingVisible) {
             Player target = (Player) e;
-            if (cfg.playerNametagGate()) {
+            if (cfg.playerNametagGate(s.worldName)) {
                 withinPlayerRadius = PlayerVisibilityPolicy.withinNametagRadius(
                         distSq, target.isSneaking(), cfg.playerNametagRadius(), cfg.playerSneakingRadius());
                 playerOutOfRange = !withinPlayerRadius;
@@ -786,19 +862,27 @@ public final class VisibilityEngine implements AntiEspApi {
             // Players are handled by the nametag gate + through-walls policy below, so the
             // surface shortcut must not make an occluded player fully armoured through a wall.
             visible = true;
-        } else if (playerTarget && cfg.playerThroughWalls() == AntiEspConfig.PlayerThroughWalls.FULL
+        } else if (playerTarget && cfg.playerThroughWalls(s.worldName) == AntiEspConfig.PlayerThroughWalls.FULL
                 && withinPlayerRadius) {
             visible = true;
-        } else if (mobTarget && cfg.mobsAlwaysHideBelowSurface() && !inSurfaceBand(s, e, ty, cfg)) {
-            // Normal mobs below the surface are hidden in every case, even with a clear
-            // line of sight. Glowing mobs were already exempted above.
-            visible = false;
         } else {
             int nowRays = testLineOfSight(s, source, minX, minY, minZ, maxX, maxY, maxZ, cfg);
+            if (cache.consumeBudgetExceeded()) {
+                // A section limit hit mid-ray: discard this decision and retry
+                // on the next pass instead of leaking through an empty mask.
+                gate.hasLastEval = false;
+                budget[0] = 0;
+                return;
+            }
             raysUsed += Math.abs(nowRays);
             visible = nowRays > 0;
             if (!visible && cfg.predictEnabled() && cfg.predictLeadTicks() > 0.0) {
                 predictedVisible = testPredicted(s, gate, source, minX, minY, minZ, maxX, maxY, maxZ, cfg, now);
+                if (cache.consumeBudgetExceeded()) {
+                    gate.hasLastEval = false;
+                    budget[0] = 0;
+                    return;
+                }
                 raysUsed += 8; // estimated; bounded
             }
         }
@@ -813,8 +897,8 @@ public final class VisibilityEngine implements AntiEspApi {
             desired = VisibilityStateMachine.LEVEL_VISIBLE;
         } else if (!glowingVisible && !forceHidden && !tooFar && !fog && !lava && !playerOutOfRange
                 && playerTarget && withinPlayerRadius && !invisible
-                && PlayerVisibilityPolicy.strippedThroughWalls(false, cfg.playerNametagGate(), withinPlayerRadius,
-                cfg.playerThroughWalls())) {
+                && PlayerVisibilityPolicy.strippedThroughWalls(false, cfg.playerNametagGate(s.worldName), withinPlayerRadius,
+                cfg.playerThroughWalls(s.worldName))) {
             // Player C inside the nametag radius but behind blocks: the body is sent, armour
             // and potion effects are not ("naked through walls").
             desired = VisibilityStateMachine.LEVEL_STRIPPED;
@@ -1068,11 +1152,7 @@ public final class VisibilityEngine implements AntiEspApi {
     }
 
     private static boolean isTrackedBy(Entity entity, Player observer) {
-        try {
-            return entity.isTrackedBy(observer);
-        } catch (Throwable ignored) {
-            return false;
-        }
+        return dev.serverdev.vision.core.compat.VisionCompat.isTrackedBy(entity, observer);
     }
 
     private static boolean isGlowing(Entity e) {

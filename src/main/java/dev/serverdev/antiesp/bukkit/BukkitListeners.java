@@ -3,6 +3,7 @@ package dev.serverdev.antiesp.bukkit;
 import com.destroystokyo.paper.event.entity.EntityAddToWorldEvent;
 import com.destroystokyo.paper.event.entity.EntityRemoveFromWorldEvent;
 import dev.serverdev.antiesp.AntEspPlugin;
+import org.bukkit.Bukkit;
 import org.bukkit.GameMode;
 import org.bukkit.block.Block;
 import org.bukkit.block.BlockState;
@@ -39,6 +40,8 @@ import org.bukkit.event.player.PlayerRespawnEvent;
 import org.bukkit.event.player.PlayerTeleportEvent;
 import org.bukkit.event.player.PlayerToggleSneakEvent;
 import org.bukkit.event.player.PlayerToggleSprintEvent;
+import org.bukkit.event.server.RemoteServerCommandEvent;
+import org.bukkit.event.server.ServerCommandEvent;
 import org.bukkit.event.world.ChunkUnloadEvent;
 import org.bukkit.event.world.StructureGrowEvent;
 import org.bukkit.event.world.WorldUnloadEvent;
@@ -213,7 +216,7 @@ public final class BukkitListeners implements Listener {
     }
 
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
-    public void onFluidLevel(BlockFadeEvent event) {
+    public void onFluidLevel(FluidLevelChangeEvent event) {
         changed(event.getBlock());
     }
 
@@ -278,6 +281,38 @@ public final class BukkitListeners implements Listener {
     public void onPlayerCommand(PlayerCommandPreprocessEvent event) {
         String msg = event.getMessage();
         if (msg == null || msg.length() < 2) return;
-        plugin.handleWorldCommand(msg.substring(1), event.getPlayer().getWorld(), event.getPlayer().getLocation());
+        String raw = msg.substring(1);
+        org.bukkit.World world = event.getPlayer().getWorld();
+        org.bukkit.Location origin = event.getPlayer().getLocation();
+        plugin.getServer().getGlobalRegionScheduler().execute(plugin,
+                () -> plugin.handleWorldCommand(raw, world, origin));
+    }
+
+    /**
+     * Console and RCON edits fire no BlockPlace/Break event. Paper exposes
+     * ServerCommandEvent / RemoteServerCommandEvent for them, so the cache is
+     * invalidated immediately even with section-ttl-ticks: 0.
+     */
+    @EventHandler(priority = EventPriority.MONITOR)
+    public void onServerCommand(ServerCommandEvent event) {
+        handleConsoleCommand(event.getCommand());
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR)
+    public void onRemoteServerCommand(RemoteServerCommandEvent event) {
+        handleConsoleCommand(event.getCommand());
+    }
+
+    private void handleConsoleCommand(String raw) {
+        // parsed below
+        if (raw == null || raw.isBlank()) return;
+        if (Bukkit.getWorlds().isEmpty()) return;
+        // ServerCommandEvent/RemoteServerCommandEvent fire before the command is
+        // executed. Invalidate on the next region tick so the cache rebuild sees
+        // the post-command world state.
+        org.bukkit.World override = Bukkit.getWorld("world");
+        final org.bukkit.World world = override != null ? override : Bukkit.getWorlds().get(0);
+        plugin.getServer().getGlobalRegionScheduler().execute(plugin,
+                () -> plugin.handleWorldCommand(raw, world, null));
     }
 }

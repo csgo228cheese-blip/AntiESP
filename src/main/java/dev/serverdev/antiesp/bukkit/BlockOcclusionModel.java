@@ -36,17 +36,13 @@ public final class BlockOcclusionModel {
     public static final int KIND_FULL = 1;
     public static final int KIND_PARTIAL = 2;
 
-    private static final boolean[] SEE_THROUGH = new boolean[Material.values().length];
-
-    static {
-        for (Material m : Material.values()) {
-            if (!m.isBlock() || m.isLegacy()) continue;
-            int ord = m.ordinal();
-            if (ord < SEE_THROUGH.length) {
-                SEE_THROUGH[ord] = computeSeeThrough(m, m.name());
-            }
-        }
-    }
+    /*
+     * Do not scan Material.values() here. That initializes CraftLegacy and costs
+     * 16-24 seconds on Paper 1.21.11/26.4.0. Only materials that actually occur
+     * in loaded terrain are classified, and the result is cached per material.
+     */
+    private static final java.util.concurrent.ConcurrentHashMap<Material, Boolean> SEE_THROUGH =
+            new java.util.concurrent.ConcurrentHashMap<>(256);
 
     private BlockOcclusionModel() {
     }
@@ -81,10 +77,31 @@ public final class BlockOcclusionModel {
     }
 
     public static boolean isSeeThrough(Material material) {
-        int ord = material.ordinal();
-        if (ord < SEE_THROUGH.length) return SEE_THROUGH[ord];
-        return !material.isSolid() || material.isAir();
+        return SEE_THROUGH.computeIfAbsent(material, m -> computeSeeThrough(m, m.name()));
     }
+
+    /**
+     * Tree parts (leaves, logs, wood, giant mushrooms, ...) do not define the
+     * terrain surface of a column. Paper has no "is this block part of a tree"
+     * API, so the material tags/names are the reliable classifier.
+     */
+    public static boolean isTree(Material material) {
+        return IS_TREE.computeIfAbsent(material, m -> {
+            String n = m.name();
+            return n.contains("LEAVES")
+                    || n.endsWith("_LOG")
+                    || n.endsWith("_WOOD")
+                    || n.contains("MUSHROOM_BLOCK")
+                    || n.contains("MUSHROOM_STEM")
+                    || n.contains("MANGROVE_ROOTS")
+                    || n.equals("BAMBOO_BLOCK")
+                    || n.endsWith("_SAPLING")
+                    || n.contains("AZALEA");
+        });
+    }
+
+    private static final java.util.concurrent.ConcurrentHashMap<Material, Boolean> IS_TREE =
+            new java.util.concurrent.ConcurrentHashMap<>(64);
 
     /**
      * Classifies a block using only its material: returns KIND_NONE or KIND_FULL, or -1 when the real

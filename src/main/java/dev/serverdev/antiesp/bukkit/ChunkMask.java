@@ -25,7 +25,7 @@ final class ChunkMask {
     private final boolean[] dirty;
     private final long[] builtAt;
     private int[] surfaceHeights;
-    private long surfaceBuiltAt;
+    private long[] surfaceBuiltAt;
     long lastUsedTick;
 
     ChunkMask(BukkitOcclusionCache cache, World world, int chunkX, int chunkZ) {
@@ -39,6 +39,9 @@ final class ChunkMask {
         this.sections = new SectionMask[count];
         this.dirty = new boolean[count];
         this.builtAt = new long[count];
+        this.surfaceHeights = new int[256];
+        this.surfaceBuiltAt = new long[256];
+        Arrays.fill(this.surfaceHeights, Integer.MIN_VALUE);
     }
 
     int sectionCount() {
@@ -65,44 +68,82 @@ final class ChunkMask {
     }
 
     void markSurfaceDirty() {
-        surfaceHeights = null;
+        Arrays.fill(surfaceHeights, Integer.MIN_VALUE);
     }
 
-    /** Highest non-air block Y per column (world Y), built lazily and refreshed on the section TTL. */
+    /** Highest landscape block Y, computed lazily per column. */
     int surfaceY(int localX, int localZ) {
+        int col = (localZ << 4) | localX;
         long now = cache.currentTick();
-        int[] heights = surfaceHeights;
-        if (heights == null) {
-            heights = buildSurface();
-            surfaceHeights = heights;
-            surfaceBuiltAt = now;
-        } else {
-            long ttl = cache.ttlTicks();
-            if (ttl > 0 && now - surfaceBuiltAt >= ttl) {
-                heights = buildSurface();
-                surfaceHeights = heights;
-                surfaceBuiltAt = now;
-            }
+        int height = surfaceHeights[col];
+        long ttl = cache.ttlTicks();
+        if (height == Integer.MIN_VALUE || (ttl > 0 && now - surfaceBuiltAt[col] >= ttl)) {
+            height = computeSurface(localX, localZ);
+            surfaceHeights[col] = height;
+            surfaceBuiltAt[col] = now;
         }
         lastUsedTick = now;
-        return heights[(localZ << 4) | localX];
+        return height;
     }
 
-    private int[] buildSurface() {
-        int[] heights = new int[256];
+    private int computeSurface(int lx, int lz) {
         int floor = world.getMinHeight() - 1;
         if (!world.isChunkLoaded(chunkX, chunkZ)) {
-            Arrays.fill(heights, floor);
-            return heights;
+            return floor;
         }
-        for (int lz = 0; lz < 16; lz++) {
-            int worldZ = (chunkZ << 4) + lz;
-            for (int lx = 0; lx < 16; lx++) {
-                int worldX = (chunkX << 4) + lx;
-                heights[(lz << 4) | lx] = world.getHighestBlockYAt(worldX, worldZ, HeightMap.WORLD_SURFACE);
+        int minY = world.getMinHeight();
+        int worldX = (chunkX << 4) + lx;
+        int worldZ = (chunkZ << 4) + lz;
+        // OCEAN_FLOOR ignores water and non-solid plants; the loop also
+        // skips tree parts so a canopy never becomes the surface.
+        int y = world.getHighestBlockYAt(worldX, worldZ, HeightMap.OCEAN_FLOOR);
+        while (y >= minY) {
+            Material m = world.getBlockAt(worldX, y, worldZ).getType();
+            if (m.isSolid() && !m.isAir() && !BlockOcclusionModel.isTree(m)) {
+                break;
+            }
+            y--;
+        }
+        return y;
+    }
+
+    /** Incremental single-block update of an already built section mask. */
+    void invalidateBlock(int x, int y, int z) {
+        int lx = x & 15;
+        int lz = z & 15;
+        int col = (lz << 4) | lx;
+        int height = surfaceHeights[col];
+        if (height == Integer.MIN_VALUE || y >= height - 6) {
+            surfaceHeights[col] = Integer.MIN_VALUE;
+        }
+        int idx = (y >> 4) - minSectionY;
+        if (idx < 0 || idx >= sections.length) {
+            return;
+        }
+        SectionMask current = sections[idx];
+        if (current == null) {
+            dirty[idx] = true;
+            return;
+        }
+        Block block = world.getBlockAt(x, y, z);
+        Material material = block.getType();
+        int quick = BlockOcclusionModel.quickClassify(material);
+        boolean full = false;
+        VoxelBox[] boxes = null;
+        if (quick == BlockOcclusionModel.KIND_FULL) {
+            full = true;
+        } else if (quick < 0) {
+            BlockOcclusionModel.ShapeResult shape = BlockOcclusionModel.shapeOf(block, BlockOcclusionModel.scratch());
+            if (shape.full) {
+                full = true;
+            } else if (!shape.none) {
+                boxes = shape.boxes;
+                shape.boxes = null;
             }
         }
-        return heights;
+        int local = SectionMask.index(lx, y & 15, lz);
+        sections[idx] = current.withBlock(local, full, boxes);
+        builtAt[idx] = cache.currentTick();
     }
 
     SectionMask getOrBuild(int sectionY) {
@@ -112,7 +153,7 @@ final class ChunkMask {
         SectionMask m = sections[idx];
         if (m != null) {
             long ttl = cache.ttlTicks();
-            if (ttl > 0 && now - builtAt[idx] >= ttl) {
+            if (ttl > 0 && now - builtAt[idx] >= ttl && cache.canBuildSection()) {
                 // safety refresh: catches block changes made by paths that fire no Bukkit event
                 cache.countTtlRebuild();
                 m = buildSection(idx);
@@ -121,6 +162,9 @@ final class ChunkMask {
             }
             lastUsedTick = now;
             return m;
+        }
+        if (!cache.canBuildSection()) {
+            return SectionMask.EMPTY;
         }
         m = buildSection(idx);
         sections[idx] = m;
