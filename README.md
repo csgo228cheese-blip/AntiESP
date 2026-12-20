@@ -1,6 +1,6 @@
 # AntiESP
 
-Packet-level, ray-traced **entity** visibility for **Paper 1.21.11**. Entities that an
+Packet-level, ray-traced **entity** visibility for **Paper 1.21.0–26.4.0**. Entities that an
 observer cannot legitimately see — behind walls, in caves, through partial block shapes
 or beyond the camera's line of sight — are never spawned on that client; when they
 become visible, a complete spawn bundle is reconstructed.
@@ -11,21 +11,26 @@ player is sent beyond it, players seen through a wall are sent without armour/ef
 exempt from every AntiESP rule for as long as the effect lasts. Normal mobs are hidden
 whenever they are below the surface band, even with a clear line of sight.
 
-AntiESP is the entity module of a server-side visibility stack:
+AntiESP is the entity module of the ServerDev stack:
 
-* [AntiCore](https://github.com/csgo228cheese-blip/AntiCore) — shared terrain cache, ray tracing and visibility core.
-* **AntiESP** — entity visibility (this plugin).
-* [AntiFreecam](https://github.com/csgo228cheese-blip/AntiFreecam) — terrain and block visibility.
-* [AntiOre](https://github.com/csgo228cheese-blip/AntiOre) — visible-ore hiding.
-* [AntiBaritone](https://github.com/csgo228cheese-blip/AntiBaritone) — Baritone and pathfinding-automation detection (standalone; shares only PacketEvents).
-* [AntiHide](https://github.com/csgo228cheese-blip/AntiHide) - Client mod and translation-filter detection (standalone; shares only PacketEvents).
+| Module | Responsibility |
+|---|---|
+| [AntiCore](https://github.com/csgo228cheese-blip/AntiCore) | Terrain cache, ray tracing and visibility core |
+| [AntiFreecam](https://github.com/csgo228cheese-blip/AntiFreecam) | Terrain and block visibility |
+| **AntiESP** (this plugin) | Entity visibility: packet-level hiding with ray-traced line of sight |
+| [AntiXray](https://github.com/csgo228cheese-blip/AntiXray) | Ray-traced ore hiding |
+| [AntiBaritone](https://github.com/csgo228cheese-blip/AntiBaritone) | Baritone and pathfinding-automation detection (standalone; shares only PacketEvents) |
+| [AntiScope](https://github.com/csgo228cheese-blip/AntiScope) | Client mod detection, device ids and persistent player statistics (standalone; shares only PacketEvents) |
+| [AntiCheat](https://github.com/csgo228cheese-blip/AntiCheat) | Simulation anticheat with ServerDev detection extensions |
 
 ## Requirements
 
-* Paper 1.21.11 (or a compatible fork)
-* Java 21
-* [AntiCore](https://github.com/csgo228cheese-blip/AntiCore) 1.1.0
-* PacketEvents 2.15.0 (installed as a server plugin)
+* Paper 1.21.0–26.4.0 (or a compatible fork)
+* Java 21 for 1.21.x, Java 25 for 26.x
+* [AntiCore](https://github.com/csgo228cheese-blip/AntiCore) 1.3.0
+* PacketEvents 2.15.1 (installed as a server plugin)
+
+26.4.1 is not supported until PacketEvents 2.15.2 is released. 1.20.x is not supported.
 
 ## Build
 
@@ -33,7 +38,7 @@ AntiESP is the entity module of a server-side visibility stack:
 mvn clean package
 ```
 
-The shaded plugin is written to `target/antiesp-1.1.0.jar`.
+The shaded plugin is written to `target/antiesp-1.3.0.jar`.
 
 Run the unit tests with:
 
@@ -43,8 +48,8 @@ mvn test
 
 ## Install
 
-1. Put `packetevents-spigot-2.15.0.jar` and `AntiCore-1.1.0.jar` in `plugins/`.
-2. Put `antiesp-1.1.0.jar` in `plugins/`.
+1. Put `packetevents-spigot-2.15.1.jar` and `AntiCore-1.3.0.jar` in `plugins/`.
+2. Put `antiesp-1.3.0.jar` in `plugins/`.
 3. Restart the server. The default `config.yml` is created on first start.
 
 AntiESP is a Paper plugin (`paper-plugin.yml`, no Bukkit `plugin.yml`) and declares AntiCore as a
@@ -60,7 +65,9 @@ required dependency with `join-classpath: true`.
   see-through. The ray/LOS primitives come from AntiCore; AntiESP keeps its shape-accurate
   occlusion cache because entity hitboxes need partial collision boxes.
 * Surface exemption: entities in the top `surface.layers` blocks of their column can stay
-  visible without a ray test, mirroring AntiFreecam's surface protection.
+  visible without a ray test, mirroring AntiFreecam's surface protection. The surface is the
+  highest solid landscape block; water, leaves and logs are skipped, so a tree canopy or an
+  ocean never pushes the band up and hides the ground below it.
 * Multi-sample hitbox rays, third-person camera clipping and one-tick movement
   prediction.
 * Hides entity packets for mobs, players, items, projectiles and all other entity types
@@ -77,8 +84,9 @@ required dependency with `join-classpath: true`.
   radius (`visibility.max-distance`, 64 blocks by default) until the effect ends; the
   expiry event re-evaluates it immediately. Raise `visibility.max-distance` to 128 if you
   want the glow outline to follow server player tracking range.
-* **Underground mobs**: normal mobs below the surface band are hidden even with clear line
-  of sight (`mobs.always-hide-below-surface`), while surface mobs stay visible.
+* **Underground mobs**: line of sight decides. A mob below the surface that the player can
+  genuinely see (a cave, a hole, a ledge) stays visible and hittable; the old
+  `mobs.always-hide-below-surface` behaviour was removed because it destroyed aimed-at mobs.
 * Hiding is **packet-level** (destroy / synthetic spawn bundle / metadata+equipment
   filtering), not `Player#hideEntity`: only packet control allows a naked-through-wall
   state, armour stripping and an exact glowing exemption.
@@ -96,9 +104,9 @@ required dependency with `join-classpath: true`.
 | Key | Default | Meaning |
 | --- | --- | --- |
 | `performance.check-interval-ticks` | 2 | evaluation cadence |
-| `performance.max-rays-per-tick` | 12000 | per-pass ray budget |
+| `performance.max-rays-per-tick` | 1200 | per-pass ray budget (keeps evaluation well below one tick) |
 | `visibility.max-distance` | 64 | hard visibility limit |
-| `visibility.hide-after-blocked-checks` | 1 | hysteresis before hiding |
+| `visibility.hide-after-blocked-checks` | 2 | hysteresis before hiding (stops flicker) |
 | `third-person.*` | enabled | F5 camera simulation |
 | `prediction.*` | enabled | one-tick movement extrapolation |
 | `targets.mode` | ALL | `ALL` (players + mobs), `MOBS_ONLY`, `OFF`, legacy `PLAYERS_ONLY` |
@@ -107,12 +115,12 @@ required dependency with `join-classpath: true`.
 | `players.nametag-radius` | 64.0 | normal player radius (blocks) |
 | `players.sneaking-nametag-radius` | 32.0 | radius while the target sneaks |
 | `players.through-walls` | NAKED | `NAKED`, `HIDE` or `FULL` behind walls inside the radius |
-| `mobs.always-hide-below-surface` | true | hide non-player mobs below the surface even with LOS |
+| `mobs.always-hide-below-surface` | false | deprecated; parsed for compatibility, no effect |
 | `nametag.behind-walls` | HIDE | full anti-ESP or nametag-only mode |
-| `surface.keep-visible` | true | non-player surface entities bypass the ray test |
+| `surface.keep-visible` | false | optional shortcut keeping the top surface layers visible without a ray test (off by default: line of sight decides and avoids per-entity surface lookups) |
 | `surface.layers` | 5 | surface band height, matches AntiFreecam's `surface-layers` |
 | `leaks.*` | all on | entity sound/particle/waypoint filtering |
-| `cache.section-ttl-ticks` | 40 | safety refresh for non-Bukkit edits |
+| `cache.section-ttl-ticks` | 0 | optional safety refresh for edits that bypass events and commands |
 
 ## Nameplate radius and graphics settings
 
@@ -142,23 +150,39 @@ server. The effective scan radius is `max(visibility.max-distance, players.namet
 | B is a player, behind a wall, inside radius, `through-walls: FULL` | full player with equipment |
 | B is a player, beyond the radius (64, or 32 while B sneaks) | no packets at all, invisible or not |
 | B has the Glowing effect | fully visible to every observer inside the scan radius, no distance/strip/invisibility rules while it lasts |
-| B is a normal mob below the surface band | hidden even with clear line of sight |
+| B is a normal mob below the surface band, no line of sight | hidden |
+| B is a normal mob below the surface band, clear line of sight | visible and hittable |
 | B is a normal mob on the surface | visible |
 | `targets.mode: MOBS_ONLY` | players are never filtered; non-player entities follow the mob rules |
 | `targets.mode: OFF` | AntiESP filters nothing |
+
+## Localization and per-world
+
+`language: en_EN|ru_RU` selects `messages.yml` or `messages_ru_RU.yml`;
+`player-locale: true` follows each player's `Player#locale()` (`ru` → Russian, any other
+locale → English); console/non-player senders use `language`.
+`update-check: true` performs one asynchronous GitHub release check on startup.
+
+`worlds.<worldName>` accepts a boolean (`false` disables AntiESP there) or an object:
+`enabled`, `max-distance`, `through-walls`, `nametag-gate`. The deprecated
+`mobs-always-hide-below-surface` key is still accepted but ignored. World names are Bukkit
+names — the same names Multiverse-Core uses (`/mv list`).
 
 ## Commands and permissions
 
 | Command | Permission | Description |
 | --- | --- | --- |
-| `/antiesp status` | `antiesp.admin` | effective settings and gate counts |
-| `/antiesp stats` | `antiesp.admin` | ray/eval/transition counters |
-| `/antiesp reload` | `antiesp.admin` | reload configuration |
-| `/antiesp ray <x0> <y0> <z0> <x1> <y1> <z1>` | `antiesp.admin` | test occlusion in your world |
-| `/antiesp bench [rays\|build]` | `antiesp.admin` | micro-benchmark |
-| `/antiesp debug [player]` | `antiesp.admin` | dump nearby gates |
+| `/antiesp help` | `antiesp.command.help` | command list |
+| `/antiesp status` | `antiesp.command.status` | effective settings and gate counts |
+| `/antiesp stats` | `antiesp.command.stats` | ray/eval/transition counters |
+| `/antiesp reload` | `antiesp.command.reload` | reload configuration |
+| `/antiesp ray <x0> <y0> <z0> <x1> <y1> <z1>` | `antiesp.command.ray` | test occlusion in your world |
+| `/antiesp bench [rays\|build]` | `antiesp.command.bench` | micro-benchmark |
+| `/antiesp debug [player]` | `antiesp.command.debug` | dump nearby gates |
 
-`antiesp.bypass` (default `op`) lets an observer see every entity.
+`antiesp.admin` (default `op`) grants every `antiesp.command.*` node as a child.
+`antiesp.bypass` (default `false`) lets an observer see every entity without the
+command nodes. Alias: `/aesp`.
 
 ## Integration
 
