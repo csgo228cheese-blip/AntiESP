@@ -40,7 +40,8 @@ class AntiEspConfigTest {
         AntiEspConfig mobsOnly = load("targets:\n  mode: MOBS_ONLY\n");
         assertFalse(mobsOnly.isTypeManaged(EntityType.PLAYER));
         assertTrue(mobsOnly.isTypeManaged(EntityType.ZOMBIE));
-        assertTrue(mobsOnly.isTypeManaged(EntityType.ITEM));
+        assertFalse(mobsOnly.isTypeManaged(EntityType.ITEM), "loot drops are always visible");
+        assertFalse(mobsOnly.isTypeManaged(EntityType.EXPERIENCE_ORB), "xp orbs are always visible");
 
         AntiEspConfig off = load("targets:\n  mode: OFF\n");
         assertFalse(off.isTypeManaged(EntityType.PLAYER));

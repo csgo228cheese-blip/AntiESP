@@ -482,6 +482,12 @@ public record AntiEspConfig(
 
     public boolean isTypeManaged(EntityType type) {
         if (type == null) return false;
+        // Loot drops and experience orbs are never entity-ESP secrets: hiding them
+        // only makes killed-mob drops disappear for observers whose gate was
+        // cancelled while the item was momentarily occluded. Keep them visible.
+        if (type == EntityType.ITEM || type == EntityType.EXPERIENCE_ORB) {
+            return false;
+        }
         switch (targets.mode()) {
             case OFF -> {
                 return false;

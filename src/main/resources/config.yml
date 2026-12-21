@@ -106,6 +106,7 @@ targets:
   # PLAYERS_ONLY - legacy alias kept for old configs; only players are managed
   mode: ALL
   # Optional whitelist/blacklist filters (Bukkit EntityType names), applied after `mode`.
+  # ITEM and EXPERIENCE_ORB are always visible (loot/XP drops); they cannot be hidden.
   included-types: []              # if non-empty, ONLY these types are hidden (others always visible)
   excluded-types: []              # never hidden
   spectators: HIDE                # HIDE: spectator-mode targets are hidden like anyone else

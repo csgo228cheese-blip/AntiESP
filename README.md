@@ -27,7 +27,7 @@ AntiESP is the entity module of the ServerDev stack:
 
 * Paper 1.21.0–26.4.0 (or a compatible fork)
 * Java 21 for 1.21.x, Java 25 for 26.x
-* [AntiCore](https://github.com/csgo228cheese-blip/AntiCore) 1.5.1
+* [AntiCore](https://github.com/csgo228cheese-blip/AntiCore) 1.5.1 or newer (1.7.2 recommended)
 * PacketEvents 2.15.1 (installed as a server plugin)
 
 26.4.1 is not supported until PacketEvents 2.15.2 is released. 1.20.x is not supported.
@@ -38,7 +38,7 @@ AntiESP is the entity module of the ServerDev stack:
 mvn clean package
 ```
 
-The shaded plugin is written to `target/antiesp-1.4.0.jar`.
+The shaded plugin is written to `target/antiesp-1.4.1.jar`.
 
 Run the unit tests with:
 
@@ -49,7 +49,7 @@ mvn test
 ## Install
 
 1. Put `packetevents-spigot-2.15.1.jar` and `AntiCore-1.5.1.jar` in `plugins/`.
-2. Put `antiesp-1.4.0.jar` in `plugins/`.
+2. Put `antiesp-1.4.1.jar` in `plugins/`.
 3. Restart the server. The default `config.yml` is created on first start.
 
 AntiESP is a Paper plugin (`paper-plugin.yml`, no Bukkit `plugin.yml`) and declares AntiCore as a
@@ -70,8 +70,10 @@ required dependency with `join-classpath: true`.
   ocean never pushes the band up and hides the ground below it.
 * Multi-sample hitbox rays, third-person camera clipping and one-tick movement
   prediction.
-* Hides entity packets for mobs, players, items, projectiles and all other entity types
+* Hides entity packets for mobs, players, projectiles and other non-loot entity types
   (configurable target rules: `ALL`, `MOBS_ONLY`, `OFF`, legacy `PLAYERS_ONLY`).
+  Loot drops (`ITEM`) and `EXPERIENCE_ORB` entities are always visible, so killed-mob drops
+  and block drops never disappear for a filtered observer.
 * **Player nameplate gate**: no spawn/metadata/equipment/effect/waypoint packet for a
   player beyond the vanilla nameplate radius (64 blocks, 32 while the target sneaks).
 * **Naked through walls**: a player inside the radius but without line of sight is sent as
