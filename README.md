@@ -38,7 +38,7 @@ AntiESP is the entity module of the ServerDev stack:
 mvn clean package
 ```
 
-The shaded plugin is written to `target/antiesp-1.4.2.jar`.
+The shaded plugin is written to `target/antiesp-1.4.3.jar`.
 
 Run the unit tests with:
 
@@ -49,7 +49,7 @@ mvn test
 ## Install
 
 1. Put `packetevents-spigot-2.15.1.jar` and `AntiCore-1.5.1.jar` in `plugins/`.
-2. Put `antiesp-1.4.2.jar` in `plugins/`.
+2. Put `antiesp-1.4.3.jar` in `plugins/`.
 3. Restart the server. The default `config.yml` is created on first start.
 
 AntiESP is a Paper plugin (`paper-plugin.yml`, no Bukkit `plugin.yml`) and declares AntiCore as a
@@ -206,6 +206,7 @@ the exact client state (cancelled packets are skipped by AntiCheat).
 ## License
 
 MIT — see `LICENSE`.
+
 
 
 

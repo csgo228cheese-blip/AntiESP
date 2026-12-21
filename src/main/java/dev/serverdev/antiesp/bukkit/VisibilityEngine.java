@@ -253,7 +253,7 @@ public final class VisibilityEngine implements AntiEspApi {
     }
 
     private void drainUnknownSpawns(AntiEspConfig cfg) {
-        cache.beginPass(1);
+        cache.beginPass(16);
         try {
             for (ObserverSession s : sessions.values()) {
                 if (s.unknownSpawns.isEmpty()) continue;
@@ -261,10 +261,20 @@ public final class VisibilityEngine implements AntiEspApi {
                 while ((id = s.unknownSpawns.poll()) != null) {
                     EntityGate gate = s.gates.get(id);
                     if (gate == null) continue;
-                    if (gate.entity != null) continue;
-                    Entity e = SpigotConversionUtil.getEntityById(s.player.getWorld(), id);
-                    if (e == null) continue;
-                    bindGate(s, gate, e);
+                    Entity e;
+                    if (gate.entity instanceof Entity bound) {
+                        // The gate was bound before its spawn packet arrived and
+                        // the packet was cancelled. Re-evaluate the bound target
+                        // instead of dropping the queue entry; otherwise a mob
+                        // that was momentarily occluded at spawn can stay
+                        // invisible forever.
+                        e = bound;
+                    } else {
+                        e = SpigotConversionUtil.getEntityById(s.player.getWorld(), id);
+                        if (e == null) continue;
+                        bindGate(s, gate, e);
+                    }
+                    if (!e.isValid()) continue;
                     gate.hasLastEval = false;
                     refreshSession(s, cfg);
                     if (s.passthrough) continue;
@@ -770,14 +780,22 @@ public final class VisibilityEngine implements AntiEspApi {
             return;
         }
         EntityGate gate = s.gates.get(entity.getEntityId());
-        if (gate != null && (gate.entity != entity || !entity.getUniqueId().equals(gate.entityUuid))) {
+        if (gate != null && gate.entity == null && entity.getUniqueId().equals(gate.entityUuid)) {
+            // Packet-fallback gate for this exact entity: its natural spawn was
+            // intercepted, so clientTracked is authoritative (false). Bind it
+            // instead of replacing it with an assumed-existing VISIBLE gate.
+            bindGate(s, gate, entity);
+        } else if (gate != null && (gate.entity != entity || !entity.getUniqueId().equals(gate.entityUuid))) {
             // entity id was reused for another entity: drop the stale gate
             removeGate(s, gate);
             gate = null;
         }
         if (gate == null) {
             boolean serverTracks = isTrackedBy(entity, s.player);
-            gate = createGate(s, entity, serverTracks, serverTracks);
+            // Never assume the client already received this spawn. If it did,
+            // a synthetic spawn bundle is harmless; if its spawn was cancelled,
+            // this is the only packet that can make the entity visible again.
+            gate = createGate(s, entity, false, serverTracks);
         }
         evaluateGate(s, gate, entity, cfg, budget, true);
     }
