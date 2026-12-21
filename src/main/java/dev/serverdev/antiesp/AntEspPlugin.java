@@ -55,7 +55,7 @@ public final class AntEspPlugin extends JavaPlugin {
             return;
         }
         cache = new BukkitOcclusionCache(config.sectionTtlTicks());
-        engine = new VisibilityEngine(this, cache, config, core.entityInfo());
+        engine = new VisibilityEngine(this, cache, config, core.entityInfo(), core::strictRaycast);
         cache.setTickSource(engine::currentTick);
 
         Bukkit.getPluginManager().registerEvents(new BukkitListeners(this, engine, cache), this);

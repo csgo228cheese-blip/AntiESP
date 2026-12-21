@@ -51,6 +51,7 @@ public final class VisibilityEngine implements AntiEspApi {
     private final Plugin plugin;
     private final BukkitOcclusionCache cache;
     private final EntityInfoService info;
+    private final java.util.function.BooleanSupplier strictRaycast;
     private volatile AntiEspConfig config;
 
     private final ConcurrentHashMap<UUID, ObserverSession> sessions = new ConcurrentHashMap<>();
@@ -113,11 +114,12 @@ public final class VisibilityEngine implements AntiEspApi {
     }
 
     public VisibilityEngine(Plugin plugin, BukkitOcclusionCache cache, AntiEspConfig config,
-                            EntityInfoService info) {
+                            EntityInfoService info, java.util.function.BooleanSupplier strictRaycast) {
         this.plugin = plugin;
         this.cache = cache;
         this.config = config;
         this.info = info;
+        this.strictRaycast = strictRaycast;
     }
 
     public AntiEspConfig config() {
@@ -726,7 +728,9 @@ public final class VisibilityEngine implements AntiEspApi {
             }
         }
         // periodic sweep: drop gates whose entity vanished or left the scan radius
-        if ((tick + s.uuid.hashCode()) % Math.max(10, cfg.checkIntervalTicks() * 10) == 0) {
+        long sweepInterval = Math.max(10L, cfg.checkIntervalTicks() * 10L);
+        if (s.lastSweepTick == Long.MIN_VALUE || tick - s.lastSweepTick >= sweepInterval) {
+            s.lastSweepTick = tick;
             sweepGates(s, r + 8.0, cfg);
         }
     }
@@ -755,8 +759,12 @@ public final class VisibilityEngine implements AntiEspApi {
         }
         if (remove != null) {
             for (EntityGate g : remove) {
-                if (g.mode() != GateMode.HIDDEN && g.clientTracked()) {
-                    // entity left our scan radius while the client knew it: let the server own it again
+                if (g.clientTracked()) {
+                    // The gate is leaving our scan radius while the client still knows the entity.
+                    // Drop the client copy before forgetting the gate; otherwise a later lazy
+                    // re-creation cannot distinguish a known entity from an intercepted spawn and
+                    // either leaks a visible mob or leaves it permanently invisible.
+                    EntityResync.sendDestroy(s.player, g.entityId, info);
                 }
                 removeGate(s, g);
             }
@@ -1061,8 +1069,9 @@ public final class VisibilityEngine implements AntiEspApi {
     private int testLineOfSight(ObserverSession s, OcclusionSource source,
                                 double minX, double minY, double minZ, double maxX, double maxY, double maxZ,
                                 AntiEspConfig cfg) {
+        boolean strict = strictRaycast.getAsBoolean();
         int rays = 0;
-        int r = LineOfSightTester.anySampleClear(source, s.x, s.eyeY, s.z, minX, minY, minZ, maxX, maxY, maxZ);
+        int r = LineOfSightTester.anySampleClear(source, s.x, s.eyeY, s.z, minX, minY, minZ, maxX, maxY, maxZ, strict);
         rays += Math.abs(r);
         if (r > 0) return rays;
 
@@ -1074,18 +1083,18 @@ public final class VisibilityEngine implements AntiEspApi {
             double ly = -Math.sin(pitchRad);
             double lz = Math.cos(yawRad) * cosP;
             // camera behind the observer (-look)
-            if (LineOfSightTester.clipCamera(source, s.x, s.eyeY, s.z, -lx, -ly, -lz, cfg.f5Distance(), cfg.f5CollisionOffset(), cameraScratch)) {
+            if (LineOfSightTester.clipCamera(source, s.x, s.eyeY, s.z, -lx, -ly, -lz, cfg.f5Distance(), cfg.f5CollisionOffset(), strict, cameraScratch)) {
                 int rb = LineOfSightTester.anySampleClear(source, cameraScratch[0], cameraScratch[1], cameraScratch[2],
-                        minX, minY, minZ, maxX, maxY, maxZ);
+                        minX, minY, minZ, maxX, maxY, maxZ, strict);
                 rays += Math.abs(rb);
                 if (rb > 0) return rays;
             } else {
                 rays += 2;
             }
             if (cfg.f5FrontView()) {
-                if (LineOfSightTester.clipCamera(source, s.x, s.eyeY, s.z, lx, ly, lz, cfg.f5Distance(), cfg.f5CollisionOffset(), cameraScratch)) {
+                if (LineOfSightTester.clipCamera(source, s.x, s.eyeY, s.z, lx, ly, lz, cfg.f5Distance(), cfg.f5CollisionOffset(), strict, cameraScratch)) {
                     int rf = LineOfSightTester.anySampleClear(source, cameraScratch[0], cameraScratch[1], cameraScratch[2],
-                            minX, minY, minZ, maxX, maxY, maxZ);
+                            minX, minY, minZ, maxX, maxY, maxZ, strict);
                     rays += Math.abs(rf);
                     if (rf > 0) return rays;
                 } else {
@@ -1120,7 +1129,8 @@ public final class VisibilityEngine implements AntiEspApi {
         double oy = clampD(tvy * lead, -4.0, 4.0);
         double oz = clampD(tvz * lead, -4.0, 4.0);
         int r = LineOfSightTester.anySampleClear(source, pex, pey, pez,
-                minX + ox, minY + oy, minZ + oz, maxX + ox, maxY + oy, maxZ + oz);
+                minX + ox, minY + oy, minZ + oz, maxX + ox, maxY + oy, maxZ + oz,
+                strictRaycast.getAsBoolean());
         return r > 0;
     }
 

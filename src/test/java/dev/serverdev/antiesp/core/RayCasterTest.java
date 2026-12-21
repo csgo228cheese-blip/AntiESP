@@ -32,16 +32,26 @@ class RayCasterTest {
     }
 
     @Test
-    void endCellIsExcludedButStartCellIsNot() {
+    void startAndEndCellsAreTestedUnlessLegacyEndExclusionIsRequested() {
         CoreTestSupport.TestWorld w = new CoreTestSupport.TestWorld();
         w.full(0, 64, 0);   // eye cell: eye inside a solid block cannot see out
         w.full(3, 64, 0);   // target cell
         w.build();
         assertTrue(RayCaster.trace(w, 0.5, 64.5, 0.5, 3.5, 64.5, 0.5) >= 0);
-        // only the target cell occupied: the segment must be clear
+        // strict mode tests the target cell too: a block there is not ignored
         CoreTestSupport.TestWorld w2 = new CoreTestSupport.TestWorld();
         w2.full(3, 64, 0).build();
-        assertTrue(RayCaster.isClear(w2, 0.5, 64.5, 0.5, 3.5, 64.5, 0.5));
+        assertFalse(RayCaster.isClear(w2, 0.5, 64.5, 0.5, 3.5, 64.5, 0.5));
+        // explicit legacy opt-out restores target-cell exclusion
+        assertTrue(RayCaster.isClear(w2, 0.5, 64.5, 0.5, 3.5, 64.5, 0.5, false));
+    }
+
+    @Test
+    void sameCellOccluderBlocksEvenForShortRays() {
+        CoreTestSupport.TestWorld w = new CoreTestSupport.TestWorld();
+        w.partial(0, 64, 0, new VoxelBox(0.2, 0.0, 0.0, 0.8, 1.0, 1.0)).build();
+        assertTrue(RayCaster.trace(w, 0.1, 64.5, 0.5, 0.9, 64.5, 0.5) >= 0);
+        assertTrue(RayCaster.isClear(w, 0.1, 64.5, 0.5, 0.15, 64.5, 0.5));
     }
 
     @Test

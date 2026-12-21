@@ -27,7 +27,7 @@ AntiESP is the entity module of the ServerDev stack:
 
 * Paper 1.21.0–26.4.0 (or a compatible fork)
 * Java 21 for 1.21.x, Java 25 for 26.x
-* [AntiCore](https://github.com/csgo228cheese-blip/AntiCore) 1.7.4 or newer
+* [AntiCore](https://github.com/csgo228cheese-blip/AntiCore) 1.7.8 or newer
 * PacketEvents 2.15.1 (installed as a server plugin)
 
 26.4.1 is not supported until PacketEvents 2.15.2 is released. 1.20.x is not supported.
@@ -38,7 +38,7 @@ AntiESP is the entity module of the ServerDev stack:
 mvn clean package
 ```
 
-The shaded plugin is written to `target/antiesp-1.4.4.jar`.
+The shaded plugin is written to `target/antiesp-1.4.5.jar`.
 
 Run the unit tests with:
 
@@ -48,8 +48,8 @@ mvn test
 
 ## Install
 
-1. Put `packetevents-spigot-2.15.1.jar` and `AntiCore-1.7.4.jar` in `plugins/`.
-2. Put `antiesp-1.4.4.jar` in `plugins/`.
+1. Put `packetevents-spigot-2.15.1.jar` and `AntiCore-1.7.8.jar` in `plugins/`.
+2. Put `antiesp-1.4.5.jar` in `plugins/`.
 3. Restart the server. The default `config.yml` is created on first start.
 
 AntiESP is a Paper plugin (`paper-plugin.yml`, no Bukkit `plugin.yml`) and declares AntiCore as a
@@ -63,7 +63,10 @@ required dependency with `join-classpath: true`.
 * Ray tracing against real block collision shapes (slabs, stairs, walls, closed doors,
   trapdoors, chests, snow layers, …). Glass, panes, leaves, fences, bars and liquids are
   see-through. The ray/LOS primitives come from AntiCore; AntiESP keeps its shape-accurate
-  occlusion cache because entity hitboxes need partial collision boxes.
+  occlusion cache because entity hitboxes need partial collision boxes. AntiCore's
+  `raycast.strict` (default true) tests the target's own block cell too, so partial blocks
+  between the eye and the target sample cannot be skipped; only a hit exactly at the sample
+  endpoint is ignored. Set it false for legacy target-cell exclusion.
 * Surface exemption: entities in the top `surface.layers` blocks of their column can stay
   visible without a ray test, mirroring AntiFreecam's surface protection. The surface is the
   highest solid landscape block; water, leaves and logs are skipped, so a tree canopy or an
@@ -207,6 +210,7 @@ the exact client state (cancelled packets are skipped by AntiCheat).
 ## License
 
 MIT — see `LICENSE`.
+
 
 
 

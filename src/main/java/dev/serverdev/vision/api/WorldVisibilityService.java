@@ -23,7 +23,8 @@ public interface WorldVisibilityService {
     /**
      * Traces the segment from (x0,y0,z0) to (x1,y1,z1) against opaque block shapes.
      *
-     * @return true if any occluder lies strictly between the two points (start and end cells excluded)
+     * @return true if any occluder lies between the two points; strict endpoint handling tests the
+     *         start cell and the target's own cell, ignoring only hits at the exact endpoint
      */
     boolean isOccluded(World world, double x0, double y0, double z0, double x1, double y1, double z1);
 

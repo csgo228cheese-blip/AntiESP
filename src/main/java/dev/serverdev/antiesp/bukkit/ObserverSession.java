@@ -42,6 +42,7 @@ public final class ObserverSession {
     public boolean eyeInLava;
     public double lastSampleX, lastSampleY, lastSampleZ;
     public long lastSampleTick = Long.MIN_VALUE;
+    public long lastSweepTick = Long.MIN_VALUE;
     public double lastEvalEyeX, lastEvalEyeY, lastEvalEyeZ, lastEvalYaw, lastEvalPitch;
     public boolean hasEvalSnapshot;
     public boolean dirtyAll = true;
@@ -63,5 +64,6 @@ public final class ObserverSession {
         hiddenCount = 0;
         hiddenBoxes = new HiddenBox[0];
         unknownSpawns.clear();
+        lastSweepTick = Long.MIN_VALUE;
     }
 }
