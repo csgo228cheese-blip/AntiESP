@@ -1,5 +1,5 @@
 name: AntiESP
-version: '1.4.3'
+version: '1.4.4'
 main: dev.serverdev.antiesp.AntEspPlugin
 api-version: '1.21'
 authors: [ServerDev]

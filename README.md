@@ -27,7 +27,7 @@ AntiESP is the entity module of the ServerDev stack:
 
 * Paper 1.21.0–26.4.0 (or a compatible fork)
 * Java 21 for 1.21.x, Java 25 for 26.x
-* [AntiCore](https://github.com/csgo228cheese-blip/AntiCore) 1.5.1 or newer (1.7.2 recommended)
+* [AntiCore](https://github.com/csgo228cheese-blip/AntiCore) 1.7.4 or newer
 * PacketEvents 2.15.1 (installed as a server plugin)
 
 26.4.1 is not supported until PacketEvents 2.15.2 is released. 1.20.x is not supported.
@@ -38,7 +38,7 @@ AntiESP is the entity module of the ServerDev stack:
 mvn clean package
 ```
 
-The shaded plugin is written to `target/antiesp-1.4.3.jar`.
+The shaded plugin is written to `target/antiesp-1.4.4.jar`.
 
 Run the unit tests with:
 
@@ -48,8 +48,8 @@ mvn test
 
 ## Install
 
-1. Put `packetevents-spigot-2.15.1.jar` and `AntiCore-1.5.1.jar` in `plugins/`.
-2. Put `antiesp-1.4.3.jar` in `plugins/`.
+1. Put `packetevents-spigot-2.15.1.jar` and `AntiCore-1.7.4.jar` in `plugins/`.
+2. Put `antiesp-1.4.4.jar` in `plugins/`.
 3. Restart the server. The default `config.yml` is created on first start.
 
 AntiESP is a Paper plugin (`paper-plugin.yml`, no Bukkit `plugin.yml`) and declares AntiCore as a
@@ -81,11 +81,12 @@ required dependency with `join-classpath: true`.
   (`players.through-walls: NAKED`; `HIDE` and `FULL` are also available). Damage events,
   hurt/status packets, attributes and legacy spawn metadata are neutralised as well; the
   hiding itself lives in AntiCore's `EntityInfoService`.
-* **Permanent decoys**: even a fully visible player is sent with decoy equipment stack
-  counts, fake enchantments, fake health/absorption and fake max-health/armor/toughness/
-  attack-damage attributes (for example 64 chestplates with Sharpness 1), while the real
-  item type and enchantment glint are preserved. Controlled by AntiCore's
-  `entity-info.spoof-visible`.
+* **Permanent decoys**: even a fully visible player is sent with equipment stack counts of
+  64, fake enchantments, full displayed durability (damage component reset to 0), fake
+  health/absorption and fake max-health/armor/toughness/attack-damage attributes, while the
+  real item type and enchantment glint are preserved. Server-side durability and item
+  breaking are untouched, so break events/sounds still occur normally. Controlled by
+  AntiCore's `entity-info.spoof-visible`.
 * **Invisible players** are only known inside the nameplate radius; beyond it the client
   receives no information about them at all.
 * **Glowing exemption**: any entity with the Glowing effect (potion or `/glow`) is fully
@@ -206,6 +207,7 @@ the exact client state (cancelled packets are skipped by AntiCheat).
 ## License
 
 MIT — see `LICENSE`.
+
 
 
 
