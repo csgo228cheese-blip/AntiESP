@@ -6,6 +6,8 @@ import dev.serverdev.antiesp.config.AntiEspConfig;
 import dev.serverdev.antiesp.core.EntityGate;
 import dev.serverdev.antiesp.core.GateMode;
 import dev.serverdev.antiesp.core.PlayerVisibilityPolicy;
+import dev.serverdev.vision.anticore.entity.EntityInfoService;
+import dev.serverdev.vision.core.entity.EntityInfoMode;
 import dev.serverdev.vision.core.occlusion.LineOfSightTester;
 import dev.serverdev.vision.core.occlusion.OcclusionSource;
 import dev.serverdev.antiesp.core.SurfaceBand;
@@ -48,6 +50,7 @@ public final class VisibilityEngine implements AntiEspApi {
 
     private final Plugin plugin;
     private final BukkitOcclusionCache cache;
+    private final EntityInfoService info;
     private volatile AntiEspConfig config;
 
     private final ConcurrentHashMap<UUID, ObserverSession> sessions = new ConcurrentHashMap<>();
@@ -109,10 +112,12 @@ public final class VisibilityEngine implements AntiEspApi {
         }
     }
 
-    public VisibilityEngine(Plugin plugin, BukkitOcclusionCache cache, AntiEspConfig config) {
+    public VisibilityEngine(Plugin plugin, BukkitOcclusionCache cache, AntiEspConfig config,
+                            EntityInfoService info) {
         this.plugin = plugin;
         this.cache = cache;
         this.config = config;
+        this.info = info;
     }
 
     public AntiEspConfig config() {
@@ -121,6 +126,21 @@ public final class VisibilityEngine implements AntiEspApi {
 
     public BukkitOcclusionCache cache() {
         return cache;
+    }
+
+    public EntityInfoService info() {
+        return info;
+    }
+
+    public static EntityInfoMode infoMode(EntityGate gate, Entity target) {
+        int mode = gate.mode();
+        if (mode == GateMode.HIDDEN) {
+            return EntityInfoMode.HIDDEN;
+        }
+        if (mode == GateMode.STRIPPED) {
+            return EntityInfoMode.STRIPPED;
+        }
+        return target instanceof Player ? EntityInfoMode.SPOOF : EntityInfoMode.PASS;
     }
 
     public long currentTick() {
@@ -498,7 +518,7 @@ public final class VisibilityEngine implements AntiEspApi {
                 if (trans == EntityGate.TRANSITION_SEND_SPAWN_BUNDLE && gate.entity instanceof Entity e && e.isValid()) {
                     try {
                         EntityResync.sendSpawnBundle(s.player, e, gate,
-                                visiblePassengers(s, e), null, null);
+                                visiblePassengers(s, e), null, null, info);
                     } catch (Throwable t) {
                         gate.failSpawnBundle();
                         plugin.getLogger().log(Level.WARNING, "AntiESP: failed to resend entity on bypass", t);
@@ -542,6 +562,7 @@ public final class VisibilityEngine implements AntiEspApi {
         int initialMode = assumeClient ? GateMode.VISIBLE : GateMode.HIDDEN;
         EntityGate gate = new EntityGate(e.getEntityId(), e.getUniqueId(), initialMode);
         gate.entity = e;
+        gate.setPlayerTarget(e instanceof Player);
         gate.entityTypeOrdinal = e.getType().ordinal();
         gate.hasLastEval = false;
         if (assumeClient || assumeServer) gate.assumeExisting(assumeServer, assumeClient);
@@ -558,6 +579,7 @@ public final class VisibilityEngine implements AntiEspApi {
 
     private void bindGate(ObserverSession s, EntityGate gate, Entity e) {
         gate.entity = e;
+        gate.setPlayerTarget(e instanceof Player);
         if (e instanceof Player) s.playerGates.putIfAbsent(gate.entityUuid, gate);
     }
 
@@ -738,7 +760,7 @@ public final class VisibilityEngine implements AntiEspApi {
                 int trans = gate.beginTransition(GateMode.VISIBLE);
                 if (trans == EntityGate.TRANSITION_SEND_SPAWN_BUNDLE) {
                     try {
-                        EntityResync.sendSpawnBundle(s.player, entity, gate, visiblePassengers(s, entity), null, null);
+                        EntityResync.sendSpawnBundle(s.player, entity, gate, visiblePassengers(s, entity), null, null, info);
                     } catch (Throwable t) {
                         gate.failSpawnBundle();
                     }
@@ -944,9 +966,9 @@ public final class VisibilityEngine implements AntiEspApi {
         }
         try {
             if (transition == EntityGate.TRANSITION_SEND_DESTROY) {
-                EntityResync.sendDestroy(s.player, gate.entityId);
+                EntityResync.sendDestroy(s.player, gate.entityId, info);
                 if (cfg.hideWaypoints() && e instanceof Player && gate.waypoint() instanceof TrackedWaypoint tw) {
-                    EntityResync.sendWaypoint(s.player, WrapperPlayServerWaypoint.Operation.UNTRACK, tw);
+                    EntityResync.sendWaypoint(s.player, WrapperPlayServerWaypoint.Operation.UNTRACK, tw, info);
                 }
                 statHide++;
                 statTransitions++;
@@ -961,22 +983,22 @@ public final class VisibilityEngine implements AntiEspApi {
                         vehicle = null;
                     }
                 }
-                EntityResync.sendSpawnBundle(s.player, e, gate, visiblePassengers(s, e), vehicle, vehiclePassengers);
+                EntityResync.sendSpawnBundle(s.player, e, gate, visiblePassengers(s, e), vehicle, vehiclePassengers, info);
                 statShow++;
                 statTransitions++;
             } else {
                 // same client presence: VISIBLE <-> STRIPPED
+                EntityInfoMode mode = infoMode(gate, e);
+                EntityResync.sendMetadata(s.player, e, gate.entityId, mode, info);
                 if (e instanceof LivingEntity living) {
                     if (newLevel == VisibilityStateMachine.LEVEL_STRIPPED) {
-                        EntityResync.sendMetadata(s.player, e, gate.entityId, true);
-                        EntityResync.sendEquipment(s.player, living, gate.entityId, true);
-                        EntityResync.sendEffects(s.player, living, gate.entityId, true);
+                        info.sendEmptyEquipment(s.player, gate.entityId);
+                        info.sendRemoveEffects(s.player, living, gate.entityId);
                         statStrip++;
                         statTransitions++;
                     } else {
-                        EntityResync.sendMetadata(s.player, e, gate.entityId, false);
-                        EntityResync.sendEquipment(s.player, living, gate.entityId, false);
-                        EntityResync.sendEffects(s.player, living, gate.entityId, false);
+                        EntityResync.sendEquipment(s.player, living, gate.entityId, mode, info);
+                        EntityResync.sendEffects(s.player, living, gate.entityId, mode, info);
                         statTransitions++;
                     }
                 }

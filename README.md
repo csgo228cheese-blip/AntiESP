@@ -27,7 +27,7 @@ AntiESP is the entity module of the ServerDev stack:
 
 * Paper 1.21.0–26.4.0 (or a compatible fork)
 * Java 21 for 1.21.x, Java 25 for 26.x
-* [AntiCore](https://github.com/csgo228cheese-blip/AntiCore) 1.3.0
+* [AntiCore](https://github.com/csgo228cheese-blip/AntiCore) 1.5.1
 * PacketEvents 2.15.1 (installed as a server plugin)
 
 26.4.1 is not supported until PacketEvents 2.15.2 is released. 1.20.x is not supported.
@@ -38,7 +38,7 @@ AntiESP is the entity module of the ServerDev stack:
 mvn clean package
 ```
 
-The shaded plugin is written to `target/antiesp-1.3.0.jar`.
+The shaded plugin is written to `target/antiesp-1.4.0.jar`.
 
 Run the unit tests with:
 
@@ -48,8 +48,8 @@ mvn test
 
 ## Install
 
-1. Put `packetevents-spigot-2.15.1.jar` and `AntiCore-1.3.0.jar` in `plugins/`.
-2. Put `antiesp-1.3.0.jar` in `plugins/`.
+1. Put `packetevents-spigot-2.15.1.jar` and `AntiCore-1.5.1.jar` in `plugins/`.
+2. Put `antiesp-1.4.0.jar` in `plugins/`.
 3. Restart the server. The default `config.yml` is created on first start.
 
 AntiESP is a Paper plugin (`paper-plugin.yml`, no Bukkit `plugin.yml`) and declares AntiCore as a
@@ -75,8 +75,15 @@ required dependency with `join-classpath: true`.
 * **Player nameplate gate**: no spawn/metadata/equipment/effect/waypoint packet for a
   player beyond the vanilla nameplate radius (64 blocks, 32 while the target sneaks).
 * **Naked through walls**: a player inside the radius but without line of sight is sent as
-  body only — armour, held items, potion effects and unsafe metadata are stripped
-  (`players.through-walls: NAKED`; `HIDE` and `FULL` are also available).
+  body only - armour, held items, potion effects and unsafe metadata are stripped
+  (`players.through-walls: NAKED`; `HIDE` and `FULL` are also available). Damage events,
+  hurt/status packets, attributes and legacy spawn metadata are neutralised as well; the
+  hiding itself lives in AntiCore's `EntityInfoService`.
+* **Permanent decoys**: even a fully visible player is sent with decoy equipment stack
+  counts, fake enchantments, fake health/absorption and fake max-health/armor/toughness/
+  attack-damage attributes (for example 64 chestplates with Sharpness 1), while the real
+  item type and enchantment glint are preserved. Controlled by AntiCore's
+  `entity-info.spoof-visible`.
 * **Invisible players** are only known inside the nameplate radius; beyond it the client
   receives no information about them at all.
 * **Glowing exemption**: any entity with the Glowing effect (potion or `/glow`) is fully
@@ -188,11 +195,15 @@ command nodes. Alias: `/aesp`.
 
 AntiESP registers `dev.serverdev.vision.api.WorldVisibilityService` and `AntiEspApi`
 through Bukkit's `ServicesManager`. The shared voxel ray caster, section masks and LOS
-tester live in AntiCore; AntiESP owns only the entity decision, packet gating and its
-shape-accurate occlusion cache. AntiCore, AntiFreecam and AntiESP each own one job:
-terrain, terrain policy and entities.
+tester and player-information hiding/decoy service live in AntiCore; AntiESP owns only the entity
+decision, packet gating and its shape-accurate occlusion cache. AntiCore, AntiFreecam and AntiESP
+each own one job: terrain, terrain policy and entities. Synthetic packets are routed through
+AntiCore's observed send path at LOWEST priority so AntiCheat's outgoing entity replication sees
+the exact client state (cancelled packets are skipped by AntiCheat).
 
 ## License
 
 MIT — see `LICENSE`.
+
+
 

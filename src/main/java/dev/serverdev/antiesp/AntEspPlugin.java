@@ -7,6 +7,7 @@ import dev.serverdev.antiesp.bukkit.VisibilityEngine;
 import dev.serverdev.antiesp.command.AntiEspCommand;
 import dev.serverdev.antiesp.config.AntiEspConfig;
 import dev.serverdev.antiesp.packet.PacketGateListener;
+import dev.serverdev.vision.anticore.api.AntiCoreApi;
 import dev.serverdev.vision.api.AntiEspApi;
 import dev.serverdev.vision.api.WorldVisibilityService;
 import org.bukkit.Bukkit;
@@ -47,8 +48,14 @@ public final class AntEspPlugin extends JavaPlugin {
         dev.serverdev.antiesp.bukkit.BlockOcclusionModel.warmup();
         getLogger().info("AntiESP occlusion model warmed up in "
                 + ((System.nanoTime() - warmStart) / 1_000_000) + " ms");
+        AntiCoreApi core = Bukkit.getServicesManager().load(AntiCoreApi.class);
+        if (core == null) {
+            getLogger().severe("AntiCore API is not available; disabling AntiESP.");
+            Bukkit.getPluginManager().disablePlugin(this);
+            return;
+        }
         cache = new BukkitOcclusionCache(config.sectionTtlTicks());
-        engine = new VisibilityEngine(this, cache, config);
+        engine = new VisibilityEngine(this, cache, config, core.entityInfo());
         cache.setTickSource(engine::currentTick);
 
         Bukkit.getPluginManager().registerEvents(new BukkitListeners(this, engine, cache), this);

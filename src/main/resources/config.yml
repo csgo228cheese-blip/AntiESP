@@ -129,8 +129,10 @@ players:
   nametag-radius: 64.0            # normal target (vanilla ~64 blocks in the open)
   sneaking-nametag-radius: 32.0   # target is sneaking (vanilla ~32 blocks)
   # What the observer sees of a player inside the radius but behind blocks (no line of sight):
-  # NAKED - send the player body but strip armour, hands and potion effects: through a wall
-  #         you cannot see whether the player is armoured, so it is rendered naked.
+  # NAKED - send the player body but strip armour, hands, effects, attributes and combat metadata:
+  #         through a wall you cannot see whether the player is armoured, so it is rendered naked.
+  #         For fully visible players AntiCore still sends deterministic decoy counts/enchantments,
+  #         health and attributes (entity-info.spoof-visible: true) to confuse NameTags-style cheats.
   # HIDE  - hide the player until line of sight is clear.
   # FULL  - send the player with full equipment/effects even through walls.
   # In all modes an invisible player is only sent inside the nametag radius (and only rendered

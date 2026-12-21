@@ -22,6 +22,8 @@ public final class EntityGate {
     private volatile boolean clientTracked;
     /** objectData field of the original spawn_entity packet (painting direction, projectile owner, ...). */
     private volatile int spawnObjectData;
+    /** True for player targets; visible players receive decoy info instead of real values. */
+    private volatile boolean playerTarget;
     /** Set by the packet thread when the server destroys the entity. */
     private volatile boolean serverRemoved;
     /** Last tracked waypoint for this player target (TrackedWaypoint), used to suppress the locator bar. */
@@ -71,6 +73,14 @@ public final class EntityGate {
 
     public int spawnObjectData() {
         return spawnObjectData;
+    }
+
+    public boolean playerTarget() {
+        return playerTarget;
+    }
+
+    public void setPlayerTarget(boolean playerTarget) {
+        this.playerTarget = playerTarget;
     }
 
     public void setWaypoint(Object waypoint, int operation) {

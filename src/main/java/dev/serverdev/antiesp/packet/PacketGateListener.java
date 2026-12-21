@@ -1,10 +1,8 @@
 package dev.serverdev.antiesp.packet;
 
-import com.github.retrooper.packetevents.PacketEvents;
 import com.github.retrooper.packetevents.event.PacketListenerAbstract;
 import com.github.retrooper.packetevents.event.PacketListenerPriority;
 import com.github.retrooper.packetevents.event.PacketSendEvent;
-import com.github.retrooper.packetevents.protocol.entity.data.EntityData;
 import com.github.retrooper.packetevents.protocol.entity.type.EntityType;
 import com.github.retrooper.packetevents.protocol.entity.type.EntityTypes;
 import com.github.retrooper.packetevents.protocol.packettype.PacketType;
@@ -13,33 +11,33 @@ import com.github.retrooper.packetevents.protocol.player.ClientVersion;
 import com.github.retrooper.packetevents.protocol.world.waypoint.TrackedWaypoint;
 import com.github.retrooper.packetevents.util.Vector3d;
 import com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerDamageEvent;
-import com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerEntityEquipment;
-import com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerEntityMetadata;
 import com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerEntitySoundEffect;
 import com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerFacePlayer;
 import com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerParticle;
 import com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerSetPassengers;
 import com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerSoundEffect;
 import com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerWaypoint;
-import dev.serverdev.antiesp.bukkit.EntityResync;
 import dev.serverdev.antiesp.bukkit.HiddenBox;
 import dev.serverdev.antiesp.bukkit.ObserverSession;
 import dev.serverdev.antiesp.bukkit.VisibilityEngine;
 import dev.serverdev.antiesp.config.AntiEspConfig;
 import dev.serverdev.antiesp.core.EntityGate;
 import dev.serverdev.antiesp.core.GateMode;
+import dev.serverdev.vision.anticore.packet.PacketGuard;
+import dev.serverdev.vision.core.entity.EntityInfoMode;
 import io.github.retrooper.packetevents.util.SpigotConversionUtil;
 import io.netty.buffer.ByteBuf;
 
 import java.util.IdentityHashMap;
-import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
 /**
  * Netty-side packet gate. Runs on the PacketEvents outgoing-packet thread and only touches concurrent
- * engine state; no Bukkit world/entity access happens here. All allocations are limited to rare
- * packets (spawn, passengers, sounds/particles near hidden entities).
+ * engine state; no Bukkit world/entity access happens here. Information hiding and decoy values are
+ * delegated to AntiCore's {@link dev.serverdev.vision.anticore.entity.EntityInfoService}.
+ *
+ * <p>Registered at LOWEST so AntiCheat's outgoing listeners (LOW) see the final packet state.</p>
  */
 public final class PacketGateListener extends PacketListenerAbstract {
     private static final int K_SPAWN = 1;
@@ -58,15 +56,14 @@ public final class PacketGateListener extends PacketListenerAbstract {
     private static final int K_PARTICLE = 14;
     private static final int K_SOUND_EFFECT = 15;
     private static final int K_FACE_PLAYER = 16;
-
-    private static final int K_FIRST_VARINT_CANCEL = 100;
+    private static final int K_ATTRIBUTES = 17;
     private static final int K_FIRST_VARINT_ANIMATION = 101;
 
     private final VisibilityEngine engine;
     private final Map<PacketTypeCommon, Integer> kinds = new IdentityHashMap<>(48);
 
     public PacketGateListener(VisibilityEngine engine) {
-        super(PacketListenerPriority.NORMAL);
+        super(PacketListenerPriority.LOWEST);
         this.engine = engine;
         register();
     }
@@ -89,7 +86,6 @@ public final class PacketGateListener extends PacketListenerAbstract {
         kinds.put(PacketType.Play.Server.ENTITY_HEAD_LOOK, K_ENTITY);
         kinds.put(PacketType.Play.Server.ENTITY_ANIMATION, K_ENTITY);
         kinds.put(PacketType.Play.Server.HURT_ANIMATION, K_ENTITY);
-        kinds.put(PacketType.Play.Server.UPDATE_ATTRIBUTES, K_ENTITY);
         kinds.put(PacketType.Play.Server.ENTITY_MOVEMENT, K_ENTITY);
         kinds.put(PacketType.Play.Server.MOVE_MINECART, K_ENTITY);
         kinds.put(PacketType.Play.Server.ADD_ENTITY_MOTION, K_ENTITY);
@@ -107,11 +103,15 @@ public final class PacketGateListener extends PacketListenerAbstract {
         kinds.put(PacketType.Play.Server.PARTICLE, K_PARTICLE);
         kinds.put(PacketType.Play.Server.SOUND_EFFECT, K_SOUND_EFFECT);
         kinds.put(PacketType.Play.Server.FACE_PLAYER, K_FACE_PLAYER);
+        kinds.put(PacketType.Play.Server.UPDATE_ATTRIBUTES, K_ATTRIBUTES);
         kinds.put(PacketType.Play.Server.BLOCK_BREAK_ANIMATION, K_FIRST_VARINT_ANIMATION);
     }
 
     @Override
     public void onPacketSend(PacketSendEvent event) {
+        if (PacketGuard.SELF_SEND.get()) {
+            return;
+        }
         VisibilityEngine engine = this.engine;
         AntiEspConfig cfg = engine.config();
         if (!cfg.enabled()) return;
@@ -136,6 +136,7 @@ public final class PacketGateListener extends PacketListenerAbstract {
                 case K_ENTITY -> handleFirstVarint(event, s, kind, buf, ri);
                 case K_METADATA -> handleMetadata(event, s, buf, ri);
                 case K_EQUIPMENT -> handleEquipment(event, s, buf, ri);
+                case K_ATTRIBUTES -> handleAttributes(event, s, buf, ri);
                 case K_EFFECT -> handleFirstVarint(event, s, kind, buf, ri);
                 case K_STATUS -> handleStatus(event, s, buf, ri);
                 case K_PASSENGERS -> handlePassengers(event, s, buf, ri, cfg);
@@ -153,6 +154,7 @@ public final class PacketGateListener extends PacketListenerAbstract {
             }
         } catch (IndexOutOfBoundsException ignored) {
             // malformed / unexpected layout: never break the packet stream; leave the packet untouched
+            engine.debugPacket("packet layout failed type=" + event.getPacketType());
         }
     }
 
@@ -203,6 +205,7 @@ public final class PacketGateListener extends PacketListenerAbstract {
         EntityGate gate = s.gates.get(id);
         if (gate == null) {
             EntityGate fresh = new EntityGate(id, entityUuid, GateMode.HIDDEN);
+            fresh.setPlayerTarget(bukkitType == org.bukkit.entity.EntityType.PLAYER);
             EntityGate prev = s.gates.putIfAbsent(id, fresh);
             gate = prev != null ? prev : fresh;
             if (prev == null && entityUuid != null && bukkitType == org.bukkit.entity.EntityType.PLAYER) {
@@ -216,15 +219,8 @@ public final class PacketGateListener extends PacketListenerAbstract {
             s.unknownSpawns.add(id);
             return;
         }
-        if (gate.mode() == GateMode.STRIPPED) {
-            // legacy spawn packets carry metadata: sanitize it
-            if (type == PacketType.Play.Server.SPAWN_LIVING_ENTITY) {
-                var w = new com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerSpawnLivingEntity(event);
-                w.setEntityMetadata(EntityResync.filterSafeMetadata(w.getEntityMetadata()));
-            } else if (type == PacketType.Play.Server.SPAWN_PLAYER) {
-                var w = new com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerSpawnPlayer(event);
-                w.setEntityMetadata(EntityResync.filterSafeMetadata(w.getEntityMetadata()));
-            }
+        if (engine.info().filter(event, infoMode(gate), s.uuid, id) && event.isCancelled()) {
+            engine.addPacketsDropped(1);
         }
     }
 
@@ -248,10 +244,18 @@ public final class PacketGateListener extends PacketListenerAbstract {
         int id = readVarInt(buf, ri);
         EntityGate gate = s.gates.get(id);
         if (gate == null) return;
-        if (gate.mode() == GateMode.HIDDEN
-                || (kind == K_EFFECT && gate.mode() != GateMode.VISIBLE)) {
-            // Effects are also dropped for STRIPPED entities: a "naked" body observed through
-            // a wall must not leak potion swirls or the effect metadata.
+        if (gate.mode() == GateMode.HIDDEN) {
+            event.setCancelled(true);
+            engine.addPacketsDropped(1);
+            return;
+        }
+        if (kind == K_EFFECT && gate.mode() != GateMode.VISIBLE) {
+            event.setCancelled(true);
+            engine.addPacketsDropped(1);
+            return;
+        }
+        if (kind == K_ENTITY && gate.mode() == GateMode.STRIPPED
+                && event.getPacketType() == PacketType.Play.Server.HURT_ANIMATION) {
             event.setCancelled(true);
             engine.addPacketsDropped(1);
         }
@@ -261,15 +265,9 @@ public final class PacketGateListener extends PacketListenerAbstract {
         int id = readVarInt(buf, ri);
         EntityGate gate = s.gates.get(id);
         if (gate == null) return;
-        if (gate.mode() == GateMode.HIDDEN) {
-            event.setCancelled(true);
+        engine.info().filter(event, infoMode(gate), s.uuid, id);
+        if (event.isCancelled()) {
             engine.addPacketsDropped(1);
-            return;
-        }
-        if (gate.mode() == GateMode.STRIPPED) {
-            WrapperPlayServerEntityMetadata wrapper = new WrapperPlayServerEntityMetadata(event);
-            List<EntityData<?>> filtered = EntityResync.filterSafeMetadata(wrapper.getEntityMetadata());
-            wrapper.setEntityMetadata(filtered);
         }
     }
 
@@ -277,8 +275,18 @@ public final class PacketGateListener extends PacketListenerAbstract {
         int id = readVarInt(buf, ri);
         EntityGate gate = s.gates.get(id);
         if (gate == null) return;
-        if (gate.mode() != GateMode.VISIBLE) {
-            event.setCancelled(true);
+        engine.info().filter(event, infoMode(gate), s.uuid, id);
+        if (event.isCancelled()) {
+            engine.addPacketsDropped(1);
+        }
+    }
+
+    private void handleAttributes(PacketSendEvent event, ObserverSession s, ByteBuf buf, int ri) {
+        int id = readVarInt(buf, ri);
+        EntityGate gate = s.gates.get(id);
+        if (gate == null) return;
+        engine.info().filter(event, infoMode(gate), s.uuid, id);
+        if (event.isCancelled()) {
             engine.addPacketsDropped(1);
         }
     }
@@ -287,8 +295,9 @@ public final class PacketGateListener extends PacketListenerAbstract {
         if (ri + 4 > buf.writerIndex()) return;
         int id = buf.getInt(ri);
         EntityGate gate = s.gates.get(id);
-        if (gate != null && gate.mode() == GateMode.HIDDEN) {
-            event.setCancelled(true);
+        if (gate == null) return;
+        engine.info().filter(event, infoMode(gate), s.uuid, id);
+        if (event.isCancelled()) {
             engine.addPacketsDropped(1);
         }
     }
@@ -364,7 +373,7 @@ public final class PacketGateListener extends PacketListenerAbstract {
         WrapperPlayServerDamageEvent wrapper = new WrapperPlayServerDamageEvent(event);
         int id = wrapper.getEntityId();
         EntityGate gate = s.gates.get(id);
-        if (gate != null && gate.mode() == GateMode.HIDDEN) {
+        if (gate != null && gate.mode() != GateMode.VISIBLE) {
             event.setCancelled(true);
             engine.addPacketsDropped(1);
             return;
@@ -461,18 +470,25 @@ public final class PacketGateListener extends PacketListenerAbstract {
         if (!cfg.hideBlockBreakAnimation()) return;
         int id = readVarInt(buf, ri);
         EntityGate gate = s.gates.get(id);
-        if (gate != null && gate.mode() == GateMode.HIDDEN) {
+        if (gate != null && gate.mode() != GateMode.VISIBLE) {
             event.setCancelled(true);
             engine.addPacketsDropped(1);
         }
     }
 
+    private static EntityInfoMode infoMode(EntityGate gate) {
+        int mode = gate.mode();
+        if (mode == GateMode.HIDDEN) {
+            return EntityInfoMode.HIDDEN;
+        }
+        if (mode == GateMode.STRIPPED) {
+            return EntityInfoMode.STRIPPED;
+        }
+        return gate.playerTarget() ? EntityInfoMode.SPOOF : EntityInfoMode.PASS;
+    }
+
     // ------------------------------------------------------------------ raw helpers
 
-    /**
-     * Maps a protocol entity-type id to a Bukkit EntityType. An unknown id (newer client registry
-     * than PacketEvents knows) returns null; the caller then treats the entity conservatively as managed.
-     */
     private org.bukkit.entity.EntityType resolveBukkitType(ClientVersion version, int typeId, ObserverSession s) {
         try {
             EntityType peType = EntityTypes.getById(version, typeId);
@@ -510,4 +526,3 @@ public final class PacketGateListener extends PacketListenerAbstract {
         return new UUID(buf.getLong(index), buf.getLong(index + 8));
     }
 }
-
