@@ -28,11 +28,15 @@ performance:
   # (observer and target both stationary, no block changes) are skipped entirely.
   check-interval-ticks: 2
   # Global ray budget per evaluation pass. The engine round-robins observers when the budget
-  # runs out, so worst-case latency stays bounded under extreme load. 12000 rays ~= 2-5 ms.
-  max-rays-per-tick: 1200
+  # runs out, so worst-case latency stays bounded under extreme load. 4800 rays ~= 1-3 ms.
+  max-rays-per-tick: 4800
   # Anti-flicker safety valve: maximum VISIBLE transitions per observer per second.
   # Hide transitions are never rate-limited (security first).
   max-reveals-per-second-per-observer: 40
+  # Rays sampled across the target's projected hitbox silhouette per viewpoint (the centre
+  # ray is always tested first; a visible target usually costs one ray). Higher values catch
+  # targets visible only through a narrow passage/slit; lower only if CPU-bound.
+  los-samples: 81
 
 visibility:
   # Hard scan radius in blocks. Entity packets outside it are suppressed when the entity is

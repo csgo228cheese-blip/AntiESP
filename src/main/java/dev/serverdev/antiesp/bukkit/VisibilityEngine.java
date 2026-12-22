@@ -925,13 +925,14 @@ public final class VisibilityEngine implements AntiEspApi {
             raysUsed += Math.abs(nowRays);
             visible = nowRays > 0;
             if (!visible && cfg.predictEnabled() && cfg.predictLeadTicks() > 0.0) {
-                predictedVisible = testPredicted(s, gate, source, minX, minY, minZ, maxX, maxY, maxZ, cfg, now);
+                int predictedRays = testPredicted(s, gate, source, minX, minY, minZ, maxX, maxY, maxZ, cfg, now);
                 if (cache.consumeBudgetExceeded()) {
                     gate.hasLastEval = false;
                     budget[0] = 0;
                     return;
                 }
-                raysUsed += 8; // estimated; bounded
+                predictedVisible = predictedRays > 0;
+                raysUsed += Math.abs(predictedRays);
             }
         }
         budget[0] -= raysUsed;
@@ -1070,8 +1071,10 @@ public final class VisibilityEngine implements AntiEspApi {
                                 double minX, double minY, double minZ, double maxX, double maxY, double maxZ,
                                 AntiEspConfig cfg) {
         boolean strict = strictRaycast.getAsBoolean();
+        int samples = cfg.losSamples();
         int rays = 0;
-        int r = LineOfSightTester.anySampleClear(source, s.x, s.eyeY, s.z, minX, minY, minZ, maxX, maxY, maxZ, strict);
+        int r = LineOfSightTester.anySampleClear(source, s.x, s.eyeY, s.z, minX, minY, minZ,
+                maxX, maxY, maxZ, strict, samples);
         rays += Math.abs(r);
         if (r > 0) return rays;
 
@@ -1085,7 +1088,7 @@ public final class VisibilityEngine implements AntiEspApi {
             // camera behind the observer (-look)
             if (LineOfSightTester.clipCamera(source, s.x, s.eyeY, s.z, -lx, -ly, -lz, cfg.f5Distance(), cfg.f5CollisionOffset(), strict, cameraScratch)) {
                 int rb = LineOfSightTester.anySampleClear(source, cameraScratch[0], cameraScratch[1], cameraScratch[2],
-                        minX, minY, minZ, maxX, maxY, maxZ, strict);
+                        minX, minY, minZ, maxX, maxY, maxZ, strict, samples);
                 rays += Math.abs(rb);
                 if (rb > 0) return rays;
             } else {
@@ -1094,7 +1097,7 @@ public final class VisibilityEngine implements AntiEspApi {
             if (cfg.f5FrontView()) {
                 if (LineOfSightTester.clipCamera(source, s.x, s.eyeY, s.z, lx, ly, lz, cfg.f5Distance(), cfg.f5CollisionOffset(), strict, cameraScratch)) {
                     int rf = LineOfSightTester.anySampleClear(source, cameraScratch[0], cameraScratch[1], cameraScratch[2],
-                            minX, minY, minZ, maxX, maxY, maxZ, strict);
+                            minX, minY, minZ, maxX, maxY, maxZ, strict, samples);
                     rays += Math.abs(rf);
                     if (rf > 0) return rays;
                 } else {
@@ -1105,17 +1108,17 @@ public final class VisibilityEngine implements AntiEspApi {
         return -rays;
     }
 
-    /** Movement prediction: tests whether LOS is clear at the extrapolated positions of both sides. */
-    private boolean testPredicted(ObserverSession s, EntityGate gate, OcclusionSource source,
-                                  double minX, double minY, double minZ, double maxX, double maxY, double maxZ,
-                                  AntiEspConfig cfg, long now) {
+    /** Movement prediction: signed ray count from the extrapolated positions of both sides. */
+    private int testPredicted(ObserverSession s, EntityGate gate, OcclusionSource source,
+                              double minX, double minY, double minZ, double maxX, double maxY, double maxZ,
+                              AntiEspConfig cfg, long now) {
         double lead = cfg.predictLeadTicks();
         double obsMoved = Math.abs(s.velX) + Math.abs(s.velY) + Math.abs(s.velZ);
         double tvx = gate.velX;
         double tvy = gate.velY;
         double tvz = gate.velZ;
         if (obsMoved < 1e-4 && Math.abs(tvx) + Math.abs(tvy) + Math.abs(tvz) < 1e-4) {
-            return false;
+            return 0;
         }
         double pex = s.x + s.velX * lead;
         double pey = s.eyeY + s.velY * lead;
@@ -1128,10 +1131,9 @@ public final class VisibilityEngine implements AntiEspApi {
         double ox = clampD(tvx * lead, -4.0, 4.0);
         double oy = clampD(tvy * lead, -4.0, 4.0);
         double oz = clampD(tvz * lead, -4.0, 4.0);
-        int r = LineOfSightTester.anySampleClear(source, pex, pey, pez,
+        return LineOfSightTester.anySampleClear(source, pex, pey, pez,
                 minX + ox, minY + oy, minZ + oz, maxX + ox, maxY + oy, maxZ + oz,
-                strictRaycast.getAsBoolean());
-        return r > 0;
+                strictRaycast.getAsBoolean(), cfg.losSamples());
     }
 
     private void updateGateVelocity(EntityGate gate, Entity e, long now) {

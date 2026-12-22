@@ -56,11 +56,20 @@ public record AntiEspConfig(
      */
     public enum PlayerThroughWalls { NAKED, HIDE, FULL }
 
-    public record Performance(int checkIntervalTicks, int maxRaysPerTick, int maxRevealsPerSecondPerObserver) {
+    public record Performance(int checkIntervalTicks, int maxRaysPerTick, int maxRevealsPerSecondPerObserver,
+                              int losSamples) {
+        public static final int DEFAULT_LOS_SAMPLES = 81;
+
         public Performance {
             checkIntervalTicks = clampInt(checkIntervalTicks, 1, 20);
             maxRaysPerTick = clampInt(maxRaysPerTick, 200, 1_000_000);
             maxRevealsPerSecondPerObserver = clampInt(maxRevealsPerSecondPerObserver, 1, 1000);
+            losSamples = clampInt(losSamples, 9, 1024);
+        }
+
+        /** Legacy constructor using the default dense LOS sample grid. */
+        public Performance(int checkIntervalTicks, int maxRaysPerTick, int maxRevealsPerSecondPerObserver) {
+            this(checkIntervalTicks, maxRaysPerTick, maxRevealsPerSecondPerObserver, DEFAULT_LOS_SAMPLES);
         }
     }
 
@@ -173,8 +182,9 @@ public record AntiEspConfig(
     public static AntiEspConfig load(FileConfiguration c) {
         Performance performance = new Performance(
                 c.getInt("performance.check-interval-ticks", 2),
-                c.getInt("performance.max-rays-per-tick", 1200),
-                c.getInt("performance.max-reveals-per-second-per-observer", 40));
+                c.getInt("performance.max-rays-per-tick", 4800),
+                c.getInt("performance.max-reveals-per-second-per-observer", 40),
+                c.getInt("performance.los-samples", Performance.DEFAULT_LOS_SAMPLES));
         Visibility visibility = new Visibility(
                 c.getDouble("visibility.max-distance", 64.0),
                 c.getDouble("visibility.min-distance", 0.5),
@@ -267,6 +277,10 @@ public record AntiEspConfig(
 
     public int maxRaysPerTick() {
         return performance.maxRaysPerTick();
+    }
+
+    public int losSamples() {
+        return performance.losSamples();
     }
 
     public int revealRateLimitPerSecond() {

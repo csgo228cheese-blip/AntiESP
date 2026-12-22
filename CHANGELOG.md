@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.4.7
+
+- Dense line-of-sight sampling across the target's projected hitbox silhouette: centre ray
+  first, then an edge-first stratified grid (default 81 samples per viewpoint, configurable
+  via `performance.los-samples`). Fixes targets hidden while visible through narrow passages,
+  doorways and slits, and removes the 1-degree yaw flicker caused by sparse 9-point samples
+  combined with third-person camera rays.
+- Default per-pass ray budget raised from 1200 to 4800 to cover the denser sampling;
+  `performance.max-rays-per-tick` still bounds worst-case work.
+- Requires AntiCore 1.9.1.
+
 ## 1.4.6
 
 * **Spectator observers no longer bypass entity occlusion by default.** The default `visibility.observer-spectator`

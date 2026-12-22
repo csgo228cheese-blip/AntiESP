@@ -20,6 +20,23 @@ class LineOfSightTesterTest {
     }
 
     @Test
+    void narrowFloorOpeningRevealsTargetFeet() {
+        CoreTestSupport.TestWorld w = new CoreTestSupport.TestWorld();
+        // Wall at x=5 with a 1x1 hole at floor level; a tall target behind it is
+        // visible only through the bottom sliver of the hole.
+        for (int y = 61; y <= 69; y++) {
+            for (int z = -4; z <= 4; z++) {
+                if (y == 64 && z == 0) continue;
+                w.full(5, y, z);
+            }
+        }
+        w.build();
+        assertTrue(LineOfSightTester.anySampleClear(w, 2.5, 65.62, 0.5,
+                8.2, 64.0, 0.2, 8.8, 65.8, 0.8) > 0,
+                "the visible bottom sliver through the 1x1 opening must reveal the target");
+    }
+
+    @Test
     void camerasAreClippedByWalls() {
         CoreTestSupport.TestWorld w = new CoreTestSupport.TestWorld();
         w.full(0, 65, -2).build(); // wall 2 blocks behind the eye (same y cell as the eye)

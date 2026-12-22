@@ -31,6 +31,15 @@ class AntiEspConfigTest {
         assertEquals(0L, cfg.sectionTtlTicks());
         assertEquals(AntiEspConfig.ObserverSpectatorPolicy.HIDE, cfg.observerSpectator(),
                 "spectators must not bypass entity occlusion by default");
+        assertEquals(4800, cfg.maxRaysPerTick());
+        assertEquals(81, cfg.losSamples());
+    }
+
+    @Test
+    void losSamplesAreClampedAndConfigurable() {
+        assertEquals(64, load("performance:\n  los-samples: 64\n").losSamples());
+        assertEquals(9, load("performance:\n  los-samples: 1\n").losSamples());
+        assertEquals(1024, load("performance:\n  los-samples: 99999\n").losSamples());
     }
 
     @Test
