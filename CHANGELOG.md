@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.4.8
+
+- **Dense-pile LOS clustering:** targets with the same hitbox width/height within **0.5 blocks**
+  share one eye/F5/prediction line-of-sight test and its ray budget (per-observer cache, cleared
+  on view, velocity, config, block-cache or TTL refresh changes). A pile of 300 identical zombies
+  behind a wall now costs one dense silhouette grid instead of 300: live probe `rays=896` for the
+  whole hidden spawn phase versus ~60k+ unclustered, and `rays=8` for 300 visible spawns. The
+  0.5-block position tolerance is a deliberate small approximation for dense piles.
+- Rate-limited `HIDDEN -> VISIBLE` transitions are retried on the next pass instead of staying
+  hidden until the target or observer moves; the reveal cap still applies (40/s by default).
+- Requires AntiCore 1.9.1.
+
 ## 1.4.7
 
 - Dense line-of-sight sampling across the target's projected hitbox silhouette: centre ray

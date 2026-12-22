@@ -47,6 +47,13 @@ public final class VisibilityEngine implements AntiEspApi {
     private static final int GRID_SHIFT = 5;          // 32x32 block cells
     private static final int GRID_SIZE = 1 << GRID_SHIFT;
     private static final int DIRTY_RADIUS = 24;
+    /**
+     * Targets with the same hitbox dimensions whose positions are within this
+     * distance (blocks) share one line-of-sight test per evaluation pass. This
+     * keeps dense piles of identical mobs from spending hundreds of identical
+     * silhouette grids; the small geometric tolerance is deliberate.
+     */
+
 
     private final Plugin plugin;
     private final BukkitOcclusionCache cache;
@@ -280,8 +287,9 @@ public final class VisibilityEngine implements AntiEspApi {
                     gate.hasLastEval = false;
                     refreshSession(s, cfg);
                     if (s.passthrough) continue;
+                    LosClusterCache losClusters = clustersFor(s, cfg);
                     int[] budget = {cfg.maxRaysPerTick()};
-                    evaluateGate(s, gate, e, cfg, budget, false);
+                    evaluateGate(s, gate, e, cfg, budget, false, losClusters);
                     if (budget[0] <= 0) break;
                 }
             }
@@ -333,7 +341,7 @@ public final class VisibilityEngine implements AntiEspApi {
                 EntityGate gate = createGate(s, entity, false, false);
                 refreshSession(s, cfg);
                 if (s.passthrough) return;
-                evaluateGate(s, gate, entity, cfg, budget, false);
+                evaluateGate(s, gate, entity, cfg, budget, false, clustersFor(s, cfg));
                 if (budget[0] <= 0) break;
             }
         } finally {
@@ -700,8 +708,27 @@ public final class VisibilityEngine implements AntiEspApi {
         return grid;
     }
 
+    private LosClusterCache clustersFor(ObserverSession s, AntiEspConfig cfg) {
+        World world = s.world;
+        long stamp = 0L;
+        if (world != null) {
+            stamp = cache.version(world) + 31L * cache.ttlRebuilds() + 131L * cache.chunkEvictions();
+        }
+        long ttl = cfg.sectionTtlTicks();
+        if (ttl > 0L) {
+            // Cached visibility must expire on the same safety-refresh interval
+            // as the section cache, otherwise a stale cluster result prevents
+            // the sections (and TTL rebuilds) from ever being refreshed.
+            stamp = stamp * 31L + tick / ttl;
+        }
+        s.losClusterCache.prepare(cfg, s.worldId, stamp, strictRaycast.getAsBoolean(),
+                s.x, s.eyeY, s.z, s.yaw, s.pitch, s.velX, s.velY, s.velZ, cfg.f5Enabled());
+        return s.losClusterCache;
+    }
+
     private void evaluateObserver(ObserverSession s, WorldGrid grid, AntiEspConfig cfg, int[] budget, long now) {
         s.raysSpent = 0;
+        LosClusterCache losClusters = clustersFor(s, cfg);
         double r = maxScanRadius(cfg, s.worldName);
         double rSq = r * r;
         int minCx = Math.floorDiv((int) Math.floor(s.x - r), GRID_SIZE);
@@ -723,7 +750,7 @@ public final class VisibilityEngine implements AntiEspApi {
                     if (e == s.player) continue;
                     double dx = e.getX() - s.x, dy = e.getY() - s.eyeY, dz = e.getZ() - s.z;
                     if (dx * dx + dy * dy + dz * dz > rSq) continue;
-                    evaluateEntity(s, e, cfg, budget, now);
+                    evaluateEntity(s, e, cfg, budget, now, losClusters);
                 }
             }
         }
@@ -771,7 +798,8 @@ public final class VisibilityEngine implements AntiEspApi {
         }
     }
 
-    private void evaluateEntity(ObserverSession s, Entity entity, AntiEspConfig cfg, int[] budget, long now) {
+    private void evaluateEntity(ObserverSession s, Entity entity, AntiEspConfig cfg, int[] budget, long now,
+                                LosClusterCache losClusters) {
         if (!cfg.isTypeManaged(entity.getType())) {
             EntityGate gate = s.gates.get(entity.getEntityId());
             if (gate != null && gate.entity == entity) {
@@ -805,15 +833,18 @@ public final class VisibilityEngine implements AntiEspApi {
             // this is the only packet that can make the entity visible again.
             gate = createGate(s, entity, false, serverTracks);
         }
-        evaluateGate(s, gate, entity, cfg, budget, true);
+        evaluateGate(s, gate, entity, cfg, budget, true, losClusters);
     }
 
     /**
      * Core per-pair evaluation. When {@code allowAbortOnBudget} is true and the budget is exhausted before
      * any ray was cast, the gate is skipped (keeps its previous state, hasLastEval stays false).
+     *
+     * @param losClusters optional per-observer cache that shares one LOS result among targets with
+     *                    the same hitbox dimensions within 0.5 blocks; null disables clustering
      */
     private void evaluateGate(ObserverSession s, EntityGate gate, Entity e, AntiEspConfig cfg, int[] budget,
-                              boolean allowAbortOnBudget) {
+                              boolean allowAbortOnBudget, LosClusterCache losClusters) {
         long now = tick;
         double tx = e.getX(), ty = e.getY(), tz = e.getZ();
         double w = e.getWidth(), h = e.getHeight();
@@ -914,25 +945,35 @@ public final class VisibilityEngine implements AntiEspApi {
                 && withinPlayerRadius) {
             visible = true;
         } else {
-            int nowRays = testLineOfSight(s, source, minX, minY, minZ, maxX, maxY, maxZ, cfg);
-            if (cache.consumeBudgetExceeded()) {
-                // A section limit hit mid-ray: discard this decision and retry
-                // on the next pass instead of leaking through an empty mask.
-                gate.hasLastEval = false;
-                budget[0] = 0;
-                return;
-            }
-            raysUsed += Math.abs(nowRays);
-            visible = nowRays > 0;
-            if (!visible && cfg.predictEnabled() && cfg.predictLeadTicks() > 0.0) {
-                int predictedRays = testPredicted(s, gate, source, minX, minY, minZ, maxX, maxY, maxZ, cfg, now);
+            LosClusterCache.Decision cached = losClusters == null ? null : losClusters.find(w, h, tx, ty, tz);
+            if (cached != null) {
+                visible = cached.visible;
+                predictedVisible = cached.predictedVisible;
+                // Rays were paid by the cluster leader; followers cost no budget.
+            } else {
+                int nowRays = testLineOfSight(s, source, minX, minY, minZ, maxX, maxY, maxZ, cfg);
                 if (cache.consumeBudgetExceeded()) {
+                    // A section limit hit mid-ray: discard this decision and retry
+                    // on the next pass instead of leaking through an empty mask.
                     gate.hasLastEval = false;
                     budget[0] = 0;
                     return;
                 }
-                predictedVisible = predictedRays > 0;
-                raysUsed += Math.abs(predictedRays);
+                raysUsed += Math.abs(nowRays);
+                visible = nowRays > 0;
+                if (!visible && cfg.predictEnabled() && cfg.predictLeadTicks() > 0.0) {
+                    int predictedRays = testPredicted(s, gate, source, minX, minY, minZ, maxX, maxY, maxZ, cfg, now);
+                    if (cache.consumeBudgetExceeded()) {
+                        gate.hasLastEval = false;
+                        budget[0] = 0;
+                        return;
+                    }
+                    predictedVisible = predictedRays > 0;
+                    raysUsed += Math.abs(predictedRays);
+                }
+                if (losClusters != null) {
+                    losClusters.add(w, h, tx, ty, tz, visible, predictedVisible);
+                }
             }
         }
         budget[0] -= raysUsed;
@@ -977,6 +1018,11 @@ public final class VisibilityEngine implements AntiEspApi {
         if (newLevel != oldLevel && newLevel < oldLevel) {
             if (!allowReveal(s, cfg)) {
                 gate.machine.reset(oldLevel);
+                // Keep the gate eligible for the next pass: without a retry a
+                // rate-limited reveal stayed hidden until something moved. The
+                // LOS result is already in the pass cluster cache, so the
+                // retry is cheap even for hundreds of identical targets.
+                gate.hasLastEval = false;
                 newLevel = oldLevel;
             }
         }

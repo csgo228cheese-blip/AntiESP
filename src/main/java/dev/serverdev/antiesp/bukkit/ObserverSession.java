@@ -51,6 +51,8 @@ public final class ObserverSession {
     public int revealsInWindow;
     public long blockedByBudget;
     public long raysSpent;
+    /** LOS results shared by targets of the same hitbox within 0.5 blocks; invalidated by view/occluder changes. */
+    final LosClusterCache losClusterCache = new LosClusterCache();
 
     public ObserverSession(UUID uuid, Player player) {
         this.uuid = uuid;
@@ -65,5 +67,6 @@ public final class ObserverSession {
         hiddenBoxes = new HiddenBox[0];
         unknownSpawns.clear();
         lastSweepTick = Long.MIN_VALUE;
+        losClusterCache.clear();
     }
 }
