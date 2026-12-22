@@ -1,0 +1,40 @@
+# Changelog
+
+## 1.4.6
+
+* **Spectator observers no longer bypass entity occlusion by default.** The default `visibility.observer-spectator`
+  is now `HIDE` instead of `BYPASS`; staff checking caves/mineshafts with `/gm 3`
+  now get the same ray-traced mob hiding as survival observers. `BYPASS` remains available explicitly.
+
+## 1.4.0 (2026-12-21)
+
+* Player-information hiding and decoys moved to AntiCore (`EntityInfoService`); AntiESP keeps the
+  visibility decision and delegates packet rewriting/sending.
+* Permanent decoys for visible players: equipment counts, enchantments, health/absorption metadata
+  and max-health/armor/toughness/attack-damage attributes are replaced deterministically; item type
+  and glint are preserved.
+* STRIPPED targets now neutralise attributes, entity status, hurt animation, damage events and
+  legacy spawn metadata; explicit empty-equipment and effect-removal packets run through the
+  observed send path.
+* Packet listener lowered to LOWEST and synthetic packets routed through observed sends so
+  AntiCheat's outgoing entity replication sees the final client packet stream.
+* Requires AntiCore 1.5.1.
+
+## 1.0.0 (2026-12-18)
+
+First release of the AntiESP entity visibility module for Paper 1.21.11.
+
+* Packet-level per-observer entity gating with pre-spawn interception and synthetic spawn bundles
+  (metadata, equipment, effects, head yaw, velocity, passengers, leash, locator-bar waypoint).
+* Voxel DDA ray caster against real block shapes (`Block#getCollisionShape`) with lazy section masks,
+  see-through classification, third-person camera clipping, multi-sample hitboxes and velocity prediction.
+* Leak hardening: entity sounds, positional sounds/particles near hidden entities, locator-bar waypoints,
+  passenger lists, leashes, item collection, damage-event sources, block-break animations, face-player.
+* Nametag policies `HIDE` (default) and `NAMETAG` (stripped entity), glowing/invisible/spectator/blindness/
+  lava-fog rules, bypass permission, configurable entity filters.
+* Lifecycle coverage for join/quit, respawn, world change, teleport, chunk unload, entity add/remove,
+  game mode changes, reload and disable.
+* Typed record-based configuration (`config-version: 1`), `messages.yml` with MiniMessage,
+  `/antiesp status|stats|reload|ray|bench|debug`.
+* Services `WorldVisibilityService` and `AntiEspApi` registered via Bukkit `ServicesManager`.
+* 26 JUnit 5 tests, 54 live scenario checks, 20 edge-case live checks, spark benchmark evidence.

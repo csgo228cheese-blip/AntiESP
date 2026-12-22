@@ -119,6 +119,7 @@ required dependency with `join-classpath: true`.
 | `performance.check-interval-ticks` | 2 | evaluation cadence |
 | `performance.max-rays-per-tick` | 1200 | per-pass ray budget (keeps evaluation well below one tick) |
 | `visibility.max-distance` | 64 | hard visibility limit |
+| `visibility.observer-spectator` | `HIDE` | apply raycast to spectators too; `BYPASS` lets staff in `/gm 3` see all entities |
 | `visibility.hide-after-blocked-checks` | 2 | hysteresis before hiding (stops flicker) |
 | `third-person.*` | enabled | F5 camera simulation |
 | `prediction.*` | enabled | one-tick movement extrapolation |

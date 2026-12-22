@@ -29,6 +29,8 @@ class AntiEspConfigTest {
         assertTrue(cfg.glowingThroughWalls());
         assertEquals(2, cfg.hideAfterChecks());
         assertEquals(0L, cfg.sectionTtlTicks());
+        assertEquals(AntiEspConfig.ObserverSpectatorPolicy.HIDE, cfg.observerSpectator(),
+                "spectators must not bypass entity occlusion by default");
     }
 
     @Test

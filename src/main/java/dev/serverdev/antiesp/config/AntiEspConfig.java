@@ -181,7 +181,7 @@ public record AntiEspConfig(
                 c.getInt("visibility.hide-after-blocked-checks", 2),
                 c.getInt("visibility.show-after-visible-checks", 1),
                 lowerSet(c.getStringList("visibility.disabled-worlds")),
-                enumOf(ObserverSpectatorPolicy.class, c.getString("visibility.observer-spectator", "BYPASS"), ObserverSpectatorPolicy.BYPASS),
+                enumOf(ObserverSpectatorPolicy.class, c.getString("visibility.observer-spectator", "HIDE"), ObserverSpectatorPolicy.HIDE),
                 new Blindness(c.getBoolean("visibility.blindness.enabled", true), c.getDouble("visibility.blindness.distance", 5.0)),
                 new LavaFog(c.getBoolean("visibility.lava-fog.enabled", true), c.getDouble("visibility.lava-fog.distance", 2.0)));
         ThirdPerson thirdPerson = new ThirdPerson(

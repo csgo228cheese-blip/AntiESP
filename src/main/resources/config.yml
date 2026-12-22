@@ -50,7 +50,7 @@ visibility:
   # prediction already prevents one-tick pop-in.
   show-after-visible-checks: 1
   disabled-worlds: []
-  observer-spectator: BYPASS      # BYPASS: spectators see everything (vanilla); HIDE: apply raycast
+  observer-spectator: HIDE        # HIDE: apply raycast to spectators too (anti-ESP staff check); BYPASS: spectators see everything
   blindness:
     enabled: true
     distance: 5.0                 # vanilla blindness fog distance
