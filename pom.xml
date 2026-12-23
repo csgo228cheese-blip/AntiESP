@@ -6,7 +6,7 @@
 
     <groupId>dev.serverdev</groupId>
     <artifactId>antiesp</artifactId>
-    <version>1.4.8</version>
+    <version>1.5.0</version>
     <packaging>jar</packaging>
     <name>AntiESP</name>
     <description>Packet-level, voxel ray-traced entity visibility plugin for Paper 1.21.11</description>

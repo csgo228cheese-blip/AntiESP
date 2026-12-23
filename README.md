@@ -5,11 +5,14 @@ observer cannot legitimately see — behind walls, in caves, through partial blo
 or beyond the camera's line of sight — are never spawned on that client; when they
 become visible, a complete spawn bundle is reconstructed.
 
-The player pass also follows the vanilla **nameplate radius**: no information about a
-player is sent beyond it, players seen through a wall are sent without armour/effects
-("naked"), invisible players are only known inside the radius, and a glowing entity is
-exempt from every AntiESP rule for as long as the effect lasts. Normal mobs are hidden
-whenever they are below the surface band, even with a clear line of sight.
+The player pass follows the **nameplate radius** (64 blocks by default, the same whether the
+target sneaks or not): no information about a player is sent beyond it. A player without
+invisibility whose nameplate is visible can be seen through walls inside the radius; sneaking
+and invisible players are hidden behind terrain and need a clear line of sight. Mobs in mines
+are hidden whenever they are not visible; mobs on the surface stay visible. Dropped items and
+XP orbs are never hidden. Protection is enabled in the Overworld and disabled by default in
+Nether and End worlds. A glowing entity is exempt from every AntiESP rule for as long as the
+effect lasts.
 
 AntiESP is the entity module of the ServerDev stack:
 
@@ -38,7 +41,7 @@ AntiESP is the entity module of the ServerDev stack:
 mvn clean package
 ```
 
-The shaded plugin is written to `target/antiesp-1.4.8.jar`.
+The shaded plugin is written to `target/antiesp-1.5.0.jar`.
 
 Run the unit tests with:
 
@@ -49,7 +52,7 @@ mvn test
 ## Install
 
 1. Put `packetevents-spigot-2.15.1.jar` and `AntiCore-1.9.1.jar` in `plugins/`.
-2. Put `antiesp-1.4.8.jar` in `plugins/`.
+2. Put `antiesp-1.5.0.jar` in `plugins/`.
 3. Restart the server. The default `config.yml` is created on first start.
 
 AntiESP is a Paper plugin (`paper-plugin.yml`, no Bukkit `plugin.yml`) and declares AntiCore as a
@@ -67,10 +70,10 @@ required dependency with `join-classpath: true`.
   `raycast.strict` (default true) tests the target's own block cell too, so partial blocks
   between the eye and the target sample cannot be skipped; only a hit exactly at the sample
   endpoint is ignored. Set it false for legacy target-cell exclusion.
-* Surface exemption: entities in the top `surface.layers` blocks of their column can stay
-  visible without a ray test, mirroring AntiFreecam's surface protection. The surface is the
-  highest solid landscape block; water, leaves and logs are skipped, so a tree canopy or an
-  ocean never pushes the band up and hides the ground below it.
+* Surface exemption (**on by default**): non-player entities in the top `surface.layers`
+  blocks of their column stay visible without a ray test, so mobs on the surface are visible.
+  The surface is the highest solid landscape block; water, leaves and logs are skipped, so a
+  tree canopy or an ocean never pushes the band up and hides the ground below it.
 * Dense hitbox-silhouette rays (centre ray first, then an edge-first stratified grid, default 81
   samples per viewpoint via `performance.los-samples`) that reveal targets visible only through
   narrow passages, doorways or slits; third-person camera clipping and one-tick movement prediction.
@@ -79,12 +82,14 @@ required dependency with `join-classpath: true`.
   Loot drops (`ITEM`) and `EXPERIENCE_ORB` entities are always visible, so killed-mob drops
   and block drops never disappear for a filtered observer.
 * **Player nameplate gate**: no spawn/metadata/equipment/effect/waypoint packet for a
-  player beyond the vanilla nameplate radius (64 blocks, 32 while the target sneaks).
-* **Naked through walls**: a player inside the radius but without line of sight is sent as
-  body only - armour, held items, potion effects and unsafe metadata are stripped
-  (`players.through-walls: NAKED`; `HIDE` and `FULL` are also available). Damage events,
-  hurt/status packets, attributes and legacy spawn metadata are neutralised as well; the
-  hiding itself lives in AntiCore's `EntityInfoService`.
+  player beyond the nameplate radius (64 blocks by default, with no sneaking reduction).
+* **Naked through walls**: a non-sneaking, non-invisible player inside the radius with a
+  visible nameplate but without line of sight is sent as body only - armour, held items,
+  potion effects and unsafe metadata are stripped (`players.through-walls: NAKED`; `HIDE`
+  and `FULL` are also available). Sneaking or invisible players do not get this shortcut:
+  they are hidden behind landscape unless line of sight is clear. Damage events, hurt/status
+  packets, attributes and legacy spawn metadata are neutralised as well; the hiding itself
+  lives in AntiCore's `EntityInfoService`.
 * **Permanent decoys**: even a fully visible player is sent with equipment stack counts of
   64, fake enchantments, full displayed durability (damage component reset to 0), fake
   health/absorption and fake max-health/armor/toughness/attack-damage attributes, while the
@@ -98,9 +103,14 @@ required dependency with `join-classpath: true`.
   radius (`visibility.max-distance`, 64 blocks by default) until the effect ends; the
   expiry event re-evaluates it immediately. Raise `visibility.max-distance` to 128 if you
   want the glow outline to follow server player tracking range.
-* **Underground mobs**: line of sight decides. A mob below the surface that the player can
-  genuinely see (a cave, a hole, a ledge) stays visible and hittable; the old
+* **Underground mobs**: a mob in a mine/cave below the surface is hidden whenever it is
+  not visible; if the player genuinely sees it (a cave, a hole, a ledge) it stays visible
+  and hittable, and a mob on the surface stays visible via the surface exemption. The old
   `mobs.always-hide-below-surface` behaviour was removed because it destroyed aimed-at mobs.
+* **Nether/End defaults**: protection is enabled in `world` and disabled by default in
+  `world_nether` and `world_the_end` (and any `*_nether` / `*_the_end` world without an
+  override). Set `worlds.world_nether.enabled: true` / `worlds.world_the_end.enabled: true`
+  to enable it there.
 * Hiding is **packet-level** (destroy / synthetic spawn bundle / metadata+equipment
   filtering), not `Player#hideEntity`: only packet control allows a naked-through-wall
   state, armour stripping and an exact glowing exemption.
@@ -128,24 +138,24 @@ required dependency with `join-classpath: true`.
 | `targets.mode` | ALL | `ALL` (players + mobs), `MOBS_ONLY`, `OFF`, legacy `PLAYERS_ONLY` |
 | `targets.glowing-through-walls` | true | glowing entities are exempt from all hiding |
 | `players.nametag-gate` | true | no player information beyond the nameplate radius |
-| `players.nametag-radius` | 64.0 | normal player radius (blocks) |
-| `players.sneaking-nametag-radius` | 32.0 | radius while the target sneaks |
-| `players.through-walls` | NAKED | `NAKED`, `HIDE` or `FULL` behind walls inside the radius |
+| `players.nametag-radius` | 64.0 | player radius (blocks), same while sneaking |
+| `players.through-walls` | NAKED | `NAKED`, `HIDE` or `FULL` behind walls inside the radius while the nameplate is visible; sneaking/invisible players follow line of sight |
 | `mobs.always-hide-below-surface` | false | deprecated; parsed for compatibility, no effect |
 | `nametag.behind-walls` | HIDE | full anti-ESP or nametag-only mode |
-| `surface.keep-visible` | false | optional shortcut keeping the top surface layers visible without a ray test (off by default: line of sight decides and avoids per-entity surface lookups) |
+| `surface.keep-visible` | true | keep non-player entities in the top surface layers visible without a ray test; mobs in mines still require line of sight |
+| `worlds.world_nether.enabled` | false | Nether protection is off by default; enable explicitly if wanted |
+| `worlds.world_the_end.enabled` | false | End protection is off by default; enable explicitly if wanted |
 | `surface.layers` | 5 | surface band height, matches AntiFreecam's `surface-layers` |
 | `leaks.*` | all on | entity sound/particle/waypoint filtering |
 | `cache.section-ttl-ticks` | 0 | optional safety refresh for edits that bypass events and commands |
 
 ## Nameplate radius and graphics settings
 
-Vanilla Java Edition has a fixed client-side nameplate cutoff:
+AntiESP uses a fixed server-side nameplate radius (`players.nametag-radius`, default 64
+blocks) with **no sneaking reduction**: a sneaking player is not hidden earlier merely for
+sneaking.
 
 * a player/mob nameplate renders up to **≈64 blocks**;
-* while the target is **sneaking** the client treats the entity as discrete and the cutoff
-  drops to **≈32 blocks** (vanilla `EntityRenderer.shouldShowName` uses
-  `isDiscrete() ? 32 : 64`; the Minecraft Wiki also documents ≈32 blocks behind blocks);
 * the **Entity Distance** video setting (50%–500%, 100% = 160 blocks) scales the distance at
   which entity *models* are rendered. It does **not** extend the 64-block nameplate limit;
   render distance can still clip entities earlier;
@@ -153,22 +163,29 @@ Vanilla Java Edition has a fixed client-side nameplate cutoff:
   128 blocks, above the client's 64; setting it lower in `spigot.yml` would become an
   additional cap. AntiESP's own hard limit is `visibility.max-distance` (default 64).
 
-`players.nametag-radius` / `players.sneaking-nametag-radius` reproduce this radius on the
-server. The effective scan radius is `max(visibility.max-distance, players.nametag-radius)`.
+The effective scan radius is `max(visibility.max-distance, players.nametag-radius)`.
+Inside the radius, through-wall visibility (`players.through-walls`) is allowed only while
+the target's nameplate is visible, i.e. the player is not sneaking, not invisible and not a
+spectator. Otherwise terrain line of sight decides: visible in the open, hidden behind
+landscape.
 
 ### Behaviour matrix
 
 | Observer A sees target B… | Result |
 |---|---|
 | B is a player, clear line of sight, inside radius | full player with equipment/effects |
-| B is a player, behind a wall, inside radius, `through-walls: NAKED` | body only, no armour/hands/effects |
-| B is a player, behind a wall, inside radius, `through-walls: HIDE` | hidden until line of sight is clear |
-| B is a player, behind a wall, inside radius, `through-walls: FULL` | full player with equipment |
-| B is a player, beyond the radius (64, or 32 while B sneaks) | no packets at all, invisible or not |
+| B is a non-sneaking, non-invisible player behind a wall inside the radius, `through-walls: NAKED` | body only, no armour/hands/effects |
+| B is a non-sneaking, non-invisible player behind a wall inside the radius, `through-walls: HIDE` | hidden until line of sight is clear |
+| B is a non-sneaking, non-invisible player behind a wall inside the radius, `through-walls: FULL` | full player with equipment |
+| B is a **sneaking** player behind a wall inside the radius | hidden (terrain line of sight decides) |
+| B is a **sneaking** player in the open inside the radius | visible (the radius is not reduced to 32) |
+| B is an **invisible** player behind a wall inside the radius | hidden (line of sight decides; no through-wall body) |
+| B is a player beyond the radius (64, same while B sneaks) | no packets at all, invisible or not |
 | B has the Glowing effect | fully visible to every observer inside the scan radius, no distance/strip/invisibility rules while it lasts |
-| B is a normal mob below the surface band, no line of sight | hidden |
-| B is a normal mob below the surface band, clear line of sight | visible and hittable |
-| B is a normal mob on the surface | visible |
+| B is a normal mob in a mine/cave below the surface, no line of sight | hidden |
+| B is a normal mob in a mine/cave below the surface, clear line of sight | visible and hittable |
+| B is a normal mob on the surface | visible (surface exemption; `surface.keep-visible: true` by default) |
+| B is a dropped item (`ITEM`) or XP orb (`EXPERIENCE_ORB`) | always visible, never hidden |
 | `targets.mode: MOBS_ONLY` | players are never filtered; non-player entities follow the mob rules |
 | `targets.mode: OFF` | AntiESP filters nothing |
 
@@ -180,9 +197,12 @@ locale → English); console/non-player senders use `language`.
 `update-check: true` performs one asynchronous GitHub release check on startup.
 
 `worlds.<worldName>` accepts a boolean (`false` disables AntiESP there) or an object:
-`enabled`, `max-distance`, `through-walls`, `nametag-gate`. The deprecated
+`enabled`, `max-distance`, `through-walls`, `nametag-gate`. The generated defaults enable
+the Overworld (`world`) and disable `world_nether` and `world_the_end`; worlds with no
+override named `*_nether` or `*_the_end` are also disabled by default. Set
+`enabled: true` for those worlds to turn protection on there. The deprecated
 `mobs-always-hide-below-surface` key is still accepted but ignored. World names are Bukkit
-names — the same names Multiverse-Core uses (`/mv list`).
+names - the same names Multiverse-Core uses (`/mv list`).
 
 ## Commands and permissions
 

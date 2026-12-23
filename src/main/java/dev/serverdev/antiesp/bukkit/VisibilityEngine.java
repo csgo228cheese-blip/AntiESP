@@ -914,19 +914,20 @@ public final class VisibilityEngine implements AntiEspApi {
             forceVisible = true;
         }
 
-        // Player information blackout: no packet about a player is sent beyond the vanilla
-        // nametag radius (64 blocks, 32 while the target sneaks). This applies both to
-        // invisible and visible players; glowing players are exempt above.
+        // Player information blackout: no packet about a player is sent beyond the nametag
+        // radius. The radius does not shrink while sneaking. Through-wall visibility below is
+        // allowed only while the target's nametag is visible; sneaking/invisible targets need
+        // clear line of sight instead.
         boolean withinPlayerRadius = true;
         boolean playerOutOfRange = false;
         if (playerTarget && !glowingVisible) {
-            Player target = (Player) e;
             if (cfg.playerNametagGate(s.worldName)) {
                 withinPlayerRadius = PlayerVisibilityPolicy.withinNametagRadius(
-                        distSq, target.isSneaking(), cfg.playerNametagRadius(), cfg.playerSneakingRadius());
+                        distSq, cfg.playerNametagRadius());
                 playerOutOfRange = !withinPlayerRadius;
             }
         }
+        boolean nametagVisible = playerTarget && wouldShowNametag(e);
 
         boolean visible;
         boolean predictedVisible = false;
@@ -941,7 +942,8 @@ public final class VisibilityEngine implements AntiEspApi {
             // Players are handled by the nametag gate + through-walls policy below, so the
             // surface shortcut must not make an occluded player fully armoured through a wall.
             visible = true;
-        } else if (playerTarget && cfg.playerThroughWalls(s.worldName) == AntiEspConfig.PlayerThroughWalls.FULL
+        } else if (playerTarget && nametagVisible
+                && cfg.playerThroughWalls(s.worldName) == AntiEspConfig.PlayerThroughWalls.FULL
                 && withinPlayerRadius) {
             visible = true;
         } else {
@@ -986,11 +988,11 @@ public final class VisibilityEngine implements AntiEspApi {
         if (glowingVisible || (!forceHidden && !playerOutOfRange && (visible || predictedVisible))) {
             desired = VisibilityStateMachine.LEVEL_VISIBLE;
         } else if (!glowingVisible && !forceHidden && !tooFar && !fog && !lava && !playerOutOfRange
-                && playerTarget && withinPlayerRadius && !invisible
+                && playerTarget && nametagVisible && withinPlayerRadius
                 && PlayerVisibilityPolicy.strippedThroughWalls(false, cfg.playerNametagGate(s.worldName), withinPlayerRadius,
-                cfg.playerThroughWalls(s.worldName))) {
-            // Player C inside the nametag radius but behind blocks: the body is sent, armour
-            // and potion effects are not ("naked through walls").
+                nametagVisible, cfg.playerThroughWalls(s.worldName))) {
+            // Player C inside the nametag radius, nameplate visible, but behind blocks: the
+            // body is sent, armour and potion effects are not ("naked through walls").
             desired = VisibilityStateMachine.LEVEL_STRIPPED;
         } else {
             boolean nametag = cfg.nametagPolicy() == AntiEspConfig.NametagPolicy.NAMETAG

@@ -65,6 +65,8 @@ visibility:
 # Per-world overrides. Missing keys inherit the global values above.
 # Works with Multiverse-Core world names (the name shown by /mv list); unknown worlds
 # use the global settings. A bare `worlds.world_nether: false` also disables the world.
+# Protection is enabled in the Overworld and OFF by default in Nether and End worlds;
+# set `enabled: true` for `world_nether` / `world_the_end` to turn it on there.
 worlds:
   world:
     enabled: true
@@ -72,9 +74,9 @@ worlds:
     through-walls: NAKED
     nametag-gate: true
   world_nether:
-    enabled: true
+    enabled: false
   world_the_end:
-    enabled: true
+    enabled: false
 
 surface:
   # Non-player entities inside the top layers of their terrain column (standing on the surface
@@ -82,8 +84,9 @@ surface:
   # ray-tracing step, mirroring AntiFreecam keeping the top surface layers real. Player targets
   # are NOT shortened by this shortcut: they follow the nametag gate in `players`.
   # Water, leaves and logs are not landscape, so an ocean or a tree canopy no longer hides the
-  # ground (and the mobs standing on it).
-  keep-visible: false
+  # ground (and the mobs standing on it). Mobs in caves/mines below the surface are hidden
+  # whenever they are not visible; a mob on the surface stays visible.
+  keep-visible: true
   # Band height in blocks, matching AntiFreecam's surface-layers (5 = surface, surface-1..surface-4).
   # 0 disables the surface exemption while leaving keep-visible on.
   layers: 5
@@ -110,7 +113,8 @@ targets:
   # PLAYERS_ONLY - legacy alias kept for old configs; only players are managed
   mode: ALL
   # Optional whitelist/blacklist filters (Bukkit EntityType names), applied after `mode`.
-  # ITEM and EXPERIENCE_ORB are always visible (loot/XP drops); they cannot be hidden.
+  # ITEM and EXPERIENCE_ORB are always visible (dropped items, loot/XP drops); they cannot be
+  # hidden and are never added to the managed set, even with included-types.
   included-types: []              # if non-empty, ONLY these types are hidden (others always visible)
   excluded-types: []              # never hidden
   spectators: HIDE                # HIDE: spectator-mode targets are hidden like anyone else
@@ -124,16 +128,19 @@ targets:
                                   # The effect expiration event re-evaluates the entity immediately.
 
 players:
-  # Player targets only. The vanilla client renders a player nameplate up to ~64 blocks
-  # (32 blocks while the target sneaks, because the sneak key makes the entity "discrete").
+  # Player targets only. The client renders a player nameplate up to ~64 blocks; the gate
+  # hides every player packet beyond this radius. Sneaking does NOT reduce this radius.
   # The client's Entity Distance slider (50%-500%, 100% = 160 blocks) scales model rendering,
   # and render distance can cut it further, but neither extends the 64-block nameplate limit.
   # Server tracking: Paper's default entity-tracking-range.players is 128, above the nameplate
   # radius; a lower spigot.yml value would become the real cap in addition to this gate.
   nametag-gate: true              # hide every player packet beyond the nameplate radius
-  nametag-radius: 64.0            # normal target (vanilla ~64 blocks in the open)
-  sneaking-nametag-radius: 32.0   # target is sneaking (vanilla ~32 blocks)
-  # What the observer sees of a player inside the radius but behind blocks (no line of sight):
+  nametag-radius: 64.0            # player radius, same while sneaking
+  # What the observer sees of a NAMETAG-VISIBLE player inside the radius but behind blocks:
+  # A player without invisibility and with a visible nameplate (not sneaking, not invisible,
+  # not spectator) can be seen through walls according to this setting. If the nameplate is
+  # not visible (sneaking, invisible, etc.), the player is instead decided by terrain line of
+  # sight: visible in the open, hidden behind landscape.
   # NAKED - send the player body but strip armour, hands, effects, attributes and combat metadata:
   #         through a wall you cannot see whether the player is armoured, so it is rendered naked.
   #         For fully visible players AntiCore still sends deterministic decoy counts/enchantments,

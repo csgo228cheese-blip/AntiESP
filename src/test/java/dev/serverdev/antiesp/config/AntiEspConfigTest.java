@@ -24,7 +24,12 @@ class AntiEspConfigTest {
         assertEquals(AntiEspConfig.PlayerThroughWalls.NAKED, cfg.playerThroughWalls());
         assertTrue(cfg.playerNametagGate());
         assertEquals(64.0, cfg.playerNametagRadius());
-        assertEquals(32.0, cfg.playerSneakingRadius());
+        assertTrue(cfg.surfaceKeepVisible(), "surface mobs stay visible by default");
+        assertFalse(cfg.isWorldDisabled("world"));
+        assertTrue(cfg.isWorldDisabled("world_nether"), "Nether is disabled by default");
+        assertTrue(cfg.isWorldDisabled("world_the_end"), "End is disabled by default");
+        assertTrue(cfg.isWorldDisabled("custom_nether"), "renamed Nether dimensions follow the default");
+        assertFalse(cfg.isWorldDisabled("custom_world"));
         assertFalse(cfg.mobsAlwaysHideBelowSurface());
         assertTrue(cfg.glowingThroughWalls());
         assertEquals(2, cfg.hideAfterChecks());
@@ -70,7 +75,6 @@ class AntiEspConfigTest {
                 players:
                   nametag-gate: true
                   nametag-radius: 96
-                  sneaking-nametag-radius: 48
                   through-walls: HIDE
                 mobs:
                   always-hide-below-surface: false
@@ -78,7 +82,6 @@ class AntiEspConfigTest {
                   glowing-through-walls: false
                 """);
         assertEquals(96.0, cfg.playerNametagRadius());
-        assertEquals(48.0, cfg.playerSneakingRadius());
         assertEquals(AntiEspConfig.PlayerThroughWalls.HIDE, cfg.playerThroughWalls());
         assertFalse(cfg.mobsAlwaysHideBelowSurface());
         assertFalse(cfg.glowingThroughWalls());
@@ -89,10 +92,22 @@ class AntiEspConfigTest {
         AntiEspConfig cfg = load("""
                 players:
                   nametag-radius: 4
-                  sneaking-nametag-radius: 999
                 """);
         assertEquals(16.0, cfg.playerNametagRadius(), "nametag radius has a sane lower bound");
-        assertEquals(16.0, cfg.playerSneakingRadius(), "sneaking radius never exceeds the normal radius");
+    }
+
+    @Test
+    void netherAndEndCanBeEnabledExplicitlyInWorlds() {
+        AntiEspConfig cfg = load("""
+                worlds:
+                  world_nether:
+                    enabled: true
+                  world_the_end:
+                    enabled: true
+                """);
+        assertFalse(cfg.isWorldDisabled("world_nether"));
+        assertFalse(cfg.isWorldDisabled("world_the_end"));
+        assertFalse(cfg.isWorldDisabled("world"));
     }
 
     @Test

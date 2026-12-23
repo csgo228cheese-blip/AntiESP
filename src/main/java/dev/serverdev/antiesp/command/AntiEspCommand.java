@@ -89,7 +89,7 @@ public final class AntiEspCommand implements BasicCommand {
                 "targets", cfg.targetMode().name(),
                 "surface", String.valueOf(cfg.surfaceKeepVisible()),
                 "surface-layers", String.valueOf(cfg.surfaceLayers()),
-                "players", cfg.playerNametagGate() ? cfg.playerNametagRadius() + "/" + cfg.playerSneakingRadius() : "off",
+                "players", cfg.playerNametagGate() ? Double.toString(cfg.playerNametagRadius()) : "off",
                 "through-walls", cfg.playerThroughWalls().name(),
                 "mobs-below", "LOS"));
         int gates = 0, hidden = 0, stripped = 0;

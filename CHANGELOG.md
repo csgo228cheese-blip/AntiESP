@@ -1,5 +1,30 @@
 # Changelog
 
+## 1.5.0
+
+- **No sneaking radius reduction:** removed `players.sneaking-nametag-radius` (old configs
+  keep loading, the key is ignored). The player radius is the same while sneaking; no
+  player packets are sent beyond `players.nametag-radius` (64 by default).
+- **Through-wall visibility requires a visible nameplate:** a non-sneaking, non-invisible
+  player behind a wall can be seen through it inside the radius (`through-walls: NAKED` /
+  `FULL`). Sneaking, invisible or spectator players are instead decided by terrain line of
+  sight: visible in the open, hidden behind landscape.
+- **Surface mobs visible by default:** `surface.keep-visible` now defaults to `true`; mobs
+  on the surface stay visible, while mobs in mines/caves are hidden whenever they are not
+  visible (clear line of sight keeps them visible and hittable).
+- **Nether/End disabled by default:** generated config sets `worlds.world_nether.enabled`
+  and `worlds.world_the_end.enabled` to `false` while `world` stays enabled; worlds without
+  an override matching `*_nether` / `*_the_end` are disabled by default. Set
+  `enabled: true` in `worlds` to opt in.
+- Dropped items (`ITEM`) and `EXPERIENCE_ORB` were already never managed and remain always
+  visible.
+- Verified live on the 1.21.11 test stand (`tools/antiesp_rules_probe.js` 12/12):
+  through-wall player visible / sneaking behind wall hidden / sneaking in open visible at
+  43 and 63 blocks / invisible behind wall hidden / >64-block player hidden / item behind
+  wall visible / surface mob behind wall visible / underground mob behind wall hidden and
+  visible through an opening.
+- Requires AntiCore 1.9.1.
+
 ## 1.4.8
 
 - **Dense-pile LOS clustering:** targets with the same hitbox width/height within **0.5 blocks**

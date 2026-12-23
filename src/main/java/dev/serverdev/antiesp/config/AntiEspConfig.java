@@ -119,11 +119,10 @@ public record AntiEspConfig(
         }
     }
 
-    public record Players(boolean nametagGate, double nametagRadius, double sneakingNametagRadius,
+    public record Players(boolean nametagGate, double nametagRadius,
                           PlayerThroughWalls throughWalls) {
         public Players {
             nametagRadius = clampDouble(nametagRadius, 16.0, 512.0);
-            sneakingNametagRadius = clampDouble(sneakingNametagRadius, 0.0, nametagRadius);
         }
     }
 
@@ -213,7 +212,6 @@ public record AntiEspConfig(
         Players players = new Players(
                 c.getBoolean("players.nametag-gate", true),
                 c.getDouble("players.nametag-radius", 64.0),
-                c.getDouble("players.sneaking-nametag-radius", 32.0),
                 enumOf(PlayerThroughWalls.class, c.getString("players.through-walls", "NAKED"),
                         PlayerThroughWalls.NAKED));
         Mobs mobs = new Mobs(c.getBoolean("mobs.always-hide-below-surface", false));
@@ -231,7 +229,7 @@ public record AntiEspConfig(
                 c.getBoolean("leaks.block-break-animation", true),
                 c.getBoolean("leaks.damage-event-sources", true));
         Surface surface = new Surface(
-                c.getBoolean("surface.keep-visible", false),
+                c.getBoolean("surface.keep-visible", true),
                 c.getInt("surface.layers", 5));
         Cache cache = new Cache(c.getInt("cache.section-ttl-ticks", 0));
         Access access = new Access(c.getString("access.bypass-permission", "antiesp.bypass"));
@@ -375,10 +373,6 @@ public record AntiEspConfig(
         return players.nametagRadius();
     }
 
-    public double playerSneakingRadius() {
-        return players.sneakingNametagRadius();
-    }
-
     public PlayerThroughWalls playerThroughWalls() {
         return players.throughWalls();
     }
@@ -467,8 +461,22 @@ public record AntiEspConfig(
         if (override != null) {
             return override;
         }
-        return new WorldOptions(true, visibility.maxDistance(), players.throughWalls(),
+        return new WorldOptions(!isNetherOrEnd(name), visibility.maxDistance(), players.throughWalls(),
                 mobs.alwaysHideBelowSurface(), players.nametagGate());
+    }
+
+    /**
+     * Built-in default for worlds without a {@code worlds:} override: protection is enabled in
+     * the Overworld and disabled in Nether/End dimensions. A server owner can enable them
+     * explicitly with {@code worlds.<name>.enabled: true}.
+     */
+    public static boolean isNetherOrEnd(String name) {
+        if (name == null) {
+            return false;
+        }
+        String n = name.toLowerCase(Locale.ROOT);
+        return n.equals("world_nether") || n.equals("world_the_end")
+                || n.endsWith("_nether") || n.endsWith("_the_end");
     }
 
     public double maxDistance(String worldName) {
@@ -491,7 +499,10 @@ public record AntiEspConfig(
         if (name == null) return false;
         if (visibility.disabledWorlds().contains(name.toLowerCase(Locale.ROOT))) return true;
         WorldOptions override = worlds.get(name.toLowerCase(Locale.ROOT));
-        return override != null && !override.enabled();
+        if (override != null) {
+            return !override.enabled();
+        }
+        return isNetherOrEnd(name);
     }
 
     public boolean isTypeManaged(EntityType type) {
