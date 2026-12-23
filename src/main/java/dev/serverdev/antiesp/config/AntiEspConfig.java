@@ -160,7 +160,7 @@ public record AntiEspConfig(
      */
     public record WorldOptions(boolean enabled, double maxDistance, PlayerThroughWalls throughWalls,
                                boolean mobsAlwaysHideBelowSurface, boolean nametagGate) {
-        public static final WorldOptions DEFAULT = new WorldOptions(true, 64.0,
+        public static final WorldOptions DEFAULT = new WorldOptions(true, 128.0,
                 PlayerThroughWalls.NAKED, true, true);
 
         public WorldOptions {
@@ -185,7 +185,7 @@ public record AntiEspConfig(
                 c.getInt("performance.max-reveals-per-second-per-observer", 40),
                 c.getInt("performance.los-samples", Performance.DEFAULT_LOS_SAMPLES));
         Visibility visibility = new Visibility(
-                c.getDouble("visibility.max-distance", 64.0),
+                c.getDouble("visibility.max-distance", 128.0),
                 c.getDouble("visibility.min-distance", 0.5),
                 c.getInt("visibility.hide-after-blocked-checks", 2),
                 c.getInt("visibility.show-after-visible-checks", 1),

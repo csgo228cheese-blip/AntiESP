@@ -1,5 +1,19 @@
 # Changelog
 
+## 1.5.1
+
+- **Mob distance cap fixed:** `visibility.max-distance` default raised from 64 to **128**
+  (and `worlds.world.max-distance` in the generated config to 128). With the old 64-block
+  scan radius, surface/visible mobs disappeared as soon as the observer flew more than 64
+  blocks away, even though Spigot tracks monsters/animals up to 96 blocks (and players up to
+  128). AntiESP now defers to the server's own entity tracking range; actual visible distance
+  is limited by `spigot.yml` `entity-tracking-range` (monsters/animals/misc 96 by default) and
+  the client render distance, not by AntiESP's old 64-block cap. The player nameplate gate is
+  still 64 blocks.
+- If you raise `entity-tracking-range` above 128 in `spigot.yml`, raise
+  `visibility.max-distance` (and `worlds.<world>.max-distance`) to at least the same value.
+- No new ray-distance limit; `performance.max-rays-per-tick` remains the per-pass ray budget.
+
 ## 1.5.0
 
 - **No sneaking radius reduction:** removed `players.sneaking-nametag-radius` (old configs

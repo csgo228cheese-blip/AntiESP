@@ -41,7 +41,7 @@ AntiESP is the entity module of the ServerDev stack:
 mvn clean package
 ```
 
-The shaded plugin is written to `target/antiesp-1.5.0.jar`.
+The shaded plugin is written to `target/antiesp-1.5.1.jar`.
 
 Run the unit tests with:
 
@@ -52,7 +52,7 @@ mvn test
 ## Install
 
 1. Put `packetevents-spigot-2.15.1.jar` and `AntiCore-1.9.1.jar` in `plugins/`.
-2. Put `antiesp-1.5.0.jar` in `plugins/`.
+2. Put `antiesp-1.5.1.jar` in `plugins/`.
 3. Restart the server. The default `config.yml` is created on first start.
 
 AntiESP is a Paper plugin (`paper-plugin.yml`, no Bukkit `plugin.yml`) and declares AntiCore as a
@@ -130,7 +130,7 @@ required dependency with `join-classpath: true`.
 | `performance.check-interval-ticks` | 2 | evaluation cadence |
 | `performance.max-rays-per-tick` | 4800 | per-pass ray budget (keeps evaluation well below one tick) |
 | `performance.los-samples` | 81 | rays sampled across the target silhouette per viewpoint (centre ray first; catches narrow passages) |
-| `visibility.max-distance` | 64 | hard visibility limit |
+| `visibility.max-distance` | 128 | AntiESP scan/reveal radius; set above the server's `entity-tracking-range` so mobs are not cut off before vanilla tracking (default Spigot tracking: mobs 96, players 128; players still obey the 64-block nametag gate) |
 | `visibility.observer-spectator` | `HIDE` | apply raycast to spectators too; `BYPASS` lets staff in `/gm 3` see all entities |
 | `visibility.hide-after-blocked-checks` | 2 | hysteresis before hiding (stops flicker) |
 | `third-person.*` | enabled | F5 camera simulation |

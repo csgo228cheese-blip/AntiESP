@@ -39,11 +39,13 @@ performance:
   los-samples: 81
 
 visibility:
-  # Hard scan radius in blocks. Entity packets outside it are suppressed when the entity is
-  # managed. The effective scan radius is max(max-distance, players.nametag-radius).
-  # Paper's default entity-tracking-range.players is 128, so with the default 64 the plugin
-  # limit is what hides entities; set this to 128 if you want glowing entities to show farther.
-  max-distance: 64.0
+  # AntiESP scan/reveal radius in blocks. It is deliberately 128 so mobs are not cut off
+  # before the server's own entity tracking range (Spigot default: monsters/animals/misc 96,
+  # players/display 128). Server tracking is the practical distance limit; if you raise
+  # spigot.yml entity-tracking-range beyond 128, raise this too. Player packets still obey
+  # the separate players.nametag-radius (64) gate. Effective scan radius is
+  # max(max-distance, players.nametag-radius) plus third-person.distance.
+  max-distance: 128.0
   # Entities closer than this are always visible (prevents point-blank pop-in).
   min-distance: 0.5
   # Consecutive blocked evaluations before a visible entity is hidden. 2 = one extra
@@ -70,7 +72,7 @@ visibility:
 worlds:
   world:
     enabled: true
-    max-distance: 64.0
+    max-distance: 128.0
     through-walls: NAKED
     nametag-gate: true
   world_nether:
@@ -123,8 +125,8 @@ targets:
   glowing-through-walls: true     # ANY entity with the Glowing effect (potion or /glow) is fully
                                   # exempt from AntiESP hiding inside the scan radius for as long as
                                   # the effect lasts: no wall, distance, strip or invisibility rule
-                                  # applies to it. Raise visibility.max-distance to 128 if glow
-                                  # outlines should follow server player tracking range.
+                                  # applies to it. The default visibility.max-distance (128) already covers
+                                  # the normal server entity tracking range.
                                   # The effect expiration event re-evaluates the entity immediately.
 
 players:

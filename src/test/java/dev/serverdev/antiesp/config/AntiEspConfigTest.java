@@ -24,6 +24,7 @@ class AntiEspConfigTest {
         assertEquals(AntiEspConfig.PlayerThroughWalls.NAKED, cfg.playerThroughWalls());
         assertTrue(cfg.playerNametagGate());
         assertEquals(64.0, cfg.playerNametagRadius());
+        assertEquals(128.0, cfg.maxDistance(), "mob scan radius covers the default server tracking range");
         assertTrue(cfg.surfaceKeepVisible(), "surface mobs stay visible by default");
         assertFalse(cfg.isWorldDisabled("world"));
         assertTrue(cfg.isWorldDisabled("world_nether"), "Nether is disabled by default");
