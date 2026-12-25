@@ -30,18 +30,20 @@ AntiESP is the entity module of the ServerDev stack:
 
 * Paper 1.21.0–26.4.0 (or a compatible fork)
 * Java 21 for 1.21.x, Java 25 for 26.x
-* [AntiCore](https://github.com/csgo228cheese-blip/AntiCore) 1.9.1 or newer
+* [AntiCore](https://github.com/csgo228cheese-blip/AntiCore) 1.9.2 or newer
 * PacketEvents 2.15.1 (installed as a server plugin)
 
 26.4.1 is not supported until PacketEvents 2.15.2 is released. 1.20.x is not supported.
 
 ## Build
 
+Run `mvn clean install` in the matching AntiCore 1.9.2 checkout first for a local build.
+
 ```bash
 mvn clean package
 ```
 
-The shaded plugin is written to `target/antiesp-1.5.1.jar`.
+The shaded plugin is written to `target/antiesp-1.5.2.jar`.
 
 Run the unit tests with:
 
@@ -51,8 +53,8 @@ mvn test
 
 ## Install
 
-1. Put `packetevents-spigot-2.15.1.jar` and `AntiCore-1.9.1.jar` in `plugins/`.
-2. Put `antiesp-1.5.1.jar` in `plugins/`.
+1. Put `packetevents-spigot-2.15.1.jar` and `AntiCore-1.9.2.jar` in `plugins/`.
+2. Put `antiesp-1.5.2.jar` in `plugins/`.
 3. Restart the server. The default `config.yml` is created on first start.
 
 AntiESP is a Paper plugin (`paper-plugin.yml`, no Bukkit `plugin.yml`) and declares AntiCore as a
@@ -76,7 +78,10 @@ required dependency with `join-classpath: true`.
   tree canopy or an ocean never pushes the band up and hides the ground below it.
 * Dense hitbox-silhouette rays (centre ray first, then an edge-first stratified grid, default 81
   samples per viewpoint via `performance.los-samples`) that reveal targets visible only through
-  narrow passages, doorways or slits; third-person camera clipping and one-tick movement prediction.
+  narrow passages, doorways or slits. Strict mode can stop after a blocked centre ray if every
+  ray to the hitbox crosses a region filled entirely by full cubes. A gap or a partial block
+  in that region keeps the full sampling path. AntiESP clips each F5 camera lazily once per
+  observer scan and still tests each target from the applicable viewpoints.
 * Hides entity packets for mobs, players, projectiles and other non-loot entity types
   (configurable target rules: `ALL`, `MOBS_ONLY`, `OFF`, legacy `PLAYERS_ONLY`).
   Loot drops (`ITEM`) and `EXPERIENCE_ORB` entities are always visible, so killed-mob drops

@@ -53,6 +53,7 @@ public final class ObserverSession {
     public long raysSpent;
     /** LOS results shared by targets of the same hitbox within 0.5 blocks; invalidated by view/occluder changes. */
     final LosClusterCache losClusterCache = new LosClusterCache();
+    final ObserverCameras cameras = new ObserverCameras();
 
     public ObserverSession(UUID uuid, Player player) {
         this.uuid = uuid;

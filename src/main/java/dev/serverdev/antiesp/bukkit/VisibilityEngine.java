@@ -47,14 +47,6 @@ public final class VisibilityEngine implements AntiEspApi {
     private static final int GRID_SHIFT = 5;          // 32x32 block cells
     private static final int GRID_SIZE = 1 << GRID_SHIFT;
     private static final int DIRTY_RADIUS = 24;
-    /**
-     * Targets with the same hitbox dimensions whose positions are within this
-     * distance (blocks) share one line-of-sight test per evaluation pass. This
-     * keeps dense piles of identical mobs from spending hundreds of identical
-     * silhouette grids; the small geometric tolerance is deliberate.
-     */
-
-
     private final Plugin plugin;
     private final BukkitOcclusionCache cache;
     private final EntityInfoService info;
@@ -62,7 +54,6 @@ public final class VisibilityEngine implements AntiEspApi {
     private volatile AntiEspConfig config;
 
     private final ConcurrentHashMap<UUID, ObserverSession> sessions = new ConcurrentHashMap<>();
-    private final double[] cameraScratch = new double[3];
 
     private long tick;
     private int evalCursor;
@@ -70,7 +61,6 @@ public final class VisibilityEngine implements AntiEspApi {
     private long lastRevalidateTick;
 
     // dirty blocks (block changes that may open/close a line of sight)
-    private final ArrayDeque<long[]> dirtyBlocks = new ArrayDeque<>(); // {worldIndex? no: stored separately}
     private final ArrayDeque<DirtyBlock> dirtyQueue = new ArrayDeque<>();
 
     // diagnostics
@@ -721,6 +711,9 @@ public final class VisibilityEngine implements AntiEspApi {
             // the sections (and TTL rebuilds) from ever being refreshed.
             stamp = stamp * 31L + tick / ttl;
         }
+        // F5 collision depends on the observer, never on a target. Limit
+        // reuse to this scan, including immediate scans between block edits.
+        s.cameras.reset();
         s.losClusterCache.prepare(cfg, s.worldId, stamp, strictRaycast.getAsBoolean(),
                 s.x, s.eyeY, s.z, s.yaw, s.pitch, s.velX, s.velY, s.velZ, cfg.f5Enabled());
         return s.losClusterCache;
@@ -1127,15 +1120,10 @@ public final class VisibilityEngine implements AntiEspApi {
         if (r > 0) return rays;
 
         if (cfg.f5Enabled() && cfg.f5Distance() > 0.0) {
-            double yawRad = Math.toRadians(s.yaw);
-            double pitchRad = Math.toRadians(s.pitch);
-            double cosP = Math.cos(pitchRad);
-            double lx = -Math.sin(yawRad) * cosP;
-            double ly = -Math.sin(pitchRad);
-            double lz = Math.cos(yawRad) * cosP;
-            // camera behind the observer (-look)
-            if (LineOfSightTester.clipCamera(source, s.x, s.eyeY, s.z, -lx, -ly, -lz, cfg.f5Distance(), cfg.f5CollisionOffset(), strict, cameraScratch)) {
-                int rb = LineOfSightTester.anySampleClear(source, cameraScratch[0], cameraScratch[1], cameraScratch[2],
+            ObserverCameras cameras = s.cameras;
+            if (cameras.resolve(false, source, s, cfg, strict)) {
+                double[] back = cameras.back;
+                int rb = LineOfSightTester.anySampleClear(source, back[0], back[1], back[2],
                         minX, minY, minZ, maxX, maxY, maxZ, strict, samples);
                 rays += Math.abs(rb);
                 if (rb > 0) return rays;
@@ -1143,8 +1131,9 @@ public final class VisibilityEngine implements AntiEspApi {
                 rays += 2;
             }
             if (cfg.f5FrontView()) {
-                if (LineOfSightTester.clipCamera(source, s.x, s.eyeY, s.z, lx, ly, lz, cfg.f5Distance(), cfg.f5CollisionOffset(), strict, cameraScratch)) {
-                    int rf = LineOfSightTester.anySampleClear(source, cameraScratch[0], cameraScratch[1], cameraScratch[2],
+                if (cameras.resolve(true, source, s, cfg, strict)) {
+                    double[] front = cameras.front;
+                    int rf = LineOfSightTester.anySampleClear(source, front[0], front[1], front[2],
                             minX, minY, minZ, maxX, maxY, maxZ, strict, samples);
                     rays += Math.abs(rf);
                     if (rf > 0) return rays;

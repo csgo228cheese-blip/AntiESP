@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.5.2
+
+- Reuse front and rear camera positions within a single observer scan.
+- Use AntiCore 1.9.2's strict full-cube occlusion shortcut. The default 81-sample
+  silhouette, target policies and global ray budget are unchanged.
+- For local builds, install AntiCore 1.9.2 into Maven first.
+
 ## 1.5.1
 
 - **Mob distance cap fixed:** `visibility.max-distance` default raised from 64 to **128**
